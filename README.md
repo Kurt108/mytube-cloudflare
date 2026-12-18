@@ -42,7 +42,9 @@ Keep `MIGRATION_SECRET` only for the import step below. After a successful impor
 
 ### Deploy automatically from GitHub
 
-You can use Workers Builds instead of deploying from a local machine:
+Choose either Cloudflare Workers Builds or the GitHub Actions workflow in `.github/workflows/deploy.yml` for automatic deployment. Do not enable both for the same branch, or each push may deploy twice.
+
+To use Workers Builds:
 
 1. In Cloudflare, open **Workers & Pages → Create application → Connect Git repository** and select `Kurt108/mytube-cloudflare`.
 2. Set `main` as the production branch and the repository root as the project root.
@@ -50,6 +52,8 @@ You can use Workers Builds instead of deploying from a local machine:
 4. Add `YOUTUBE_API_KEY`, `MIGRATION_SECRET`, and (after import) `REGISTRATION_PAROLE` as runtime secrets in **Workers & Pages → your Worker → Settings → Variables and Secrets**.
 
 Workers Builds installs dependencies from `package-lock.json`, then deploys the Worker, Durable Object, and Cron Trigger configuration on pushes to `main`. You do not need to install or run Wrangler locally for this Git-based deployment.
+
+To use GitHub Actions, add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as repository Actions secrets. The workflow runs tests and typechecking before deploying on pushes to `main`, and can also be started manually with **Actions → Deploy to Cloudflare Workers → Run workflow**. Keep runtime secrets such as `YOUTUBE_API_KEY` configured in Cloudflare; they are not needed as GitHub Actions secrets for deployment.
 
 The old VPS `run.sh` nightly cron (`python3 generate.py` + `git commit`/`push`) is not part of the Worker deployment; do not run it after moving traffic to Cloudflare. The Cron Trigger (`triggers.crons` in `wrangler.jsonc`, currently `5 3 * * *` UTC) calls the Worker's `scheduled()` export, which refreshes every user's channels and pinned videos via one Durable Object call per user.
 
