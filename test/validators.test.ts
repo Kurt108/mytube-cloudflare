@@ -3,7 +3,9 @@ import {
   bestThumbnail,
   isValidChannelUrl,
   isValidVideoUrl,
+  isValidXPostUrl,
   normalizeChannelUrl,
+  normalizeXPostUrl,
   parseDuration,
   toUnixTimestamp,
 } from "../src/validators";
@@ -54,6 +56,22 @@ describe("isValidVideoUrl", () => {
 
   it("rejects youtube.com/shorts/... (no shorts allowlist entry today)", () => {
     expect(isValidVideoUrl("https://www.youtube.com/shorts/dQw4w9WgXcQ")).toBe(false);
+  });
+});
+
+describe("normalizeXPostUrl", () => {
+  it("canonicalizes public X status URLs and strips tracking parameters", () => {
+    expect(normalizeXPostUrl(
+      "https://x.com/mom_agency_/status/2130670375285477579?ref_src=twsrc%5Etfw",
+    )).toBe("https://x.com/mom_agency_/status/2130670375285477579");
+    expect(normalizeXPostUrl("https://twitter.com/name/status/123/")).toBe("https://x.com/name/status/123");
+    expect(isValidXPostUrl("https://x.com/name/status/123")).toBe(true);
+  });
+
+  it("rejects non-status paths and non-X hosts", () => {
+    expect(normalizeXPostUrl("https://x.com/name")).toBeNull();
+    expect(normalizeXPostUrl("https://example.com/name/status/123")).toBeNull();
+    expect(normalizeXPostUrl("http://x.com/name/status/123")).toBeNull();
   });
 });
 

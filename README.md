@@ -6,6 +6,8 @@ Shorts are hidden by default. Each subscribed channel has a **Display shorts** t
 
 The YouTube Data API doesn't label videos as Shorts. The app approximates Shorts by duration (up to three minutes), so some regular short videos may also appear when **Display shorts** is enabled.
 
+You can add a public X post URL from **Videos → +**. Its official X embed appears on Home and can be marked watched, favorited, or dismissed without leaving the app. X controls the embedded player; private, deleted, age-restricted, or non-embeddable posts may show a fallback link instead. Adding X posts does not require an X API key or sign-in.
+
 ## Local development
 
 Requirements: Node.js 22.12 or newer and an authenticated Cloudflare account for deployment.

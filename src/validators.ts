@@ -28,6 +28,24 @@ export function isValidChannelUrl(url: string): boolean {
 }
 
 const VIDEO_URL_HOSTS = new Set(["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"]);
+const X_POST_HOSTS = new Set(["x.com", "www.x.com", "twitter.com", "www.twitter.com"]);
+
+export function normalizeXPostUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || !X_POST_HOSTS.has(parsed.hostname)) return null;
+  const match = /^\/([^/]+)\/status\/(\d+)\/?$/.exec(parsed.pathname);
+  if (!match) return null;
+  return `https://x.com/${match[1]}/status/${match[2]}`;
+}
+
+export function isValidXPostUrl(url: string): boolean {
+  return normalizeXPostUrl(url) !== null;
+}
 
 export function isValidVideoUrl(url: string): boolean {
   let parsed: URL;

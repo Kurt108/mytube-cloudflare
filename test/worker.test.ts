@@ -341,6 +341,33 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     expect(body.channels[0].videos.map((v: any) => v.id)).toEqual(["cv1", "cv2"]);
   });
 
+  it("adds public X posts without calling the YouTube API and removes them", async () => {
+    const username = newUsername("xpost");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/videos", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({
+        action: "add",
+        url: "https://x.com/mom_agency_/status/2130670375285477579?ref_src=twsrc%5Etfw",
+      }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json() as any;
+    expect(body.x_post_urls).toEqual(["https://x.com/mom_agency_/status/2130670375285477579"]);
+    expect(body.pinned_video_urls).toEqual([]);
+
+    const removed = await SELF.fetch("https://mytube.test/api/videos", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({
+        action: "remove",
+        url: "https://x.com/mom_agency_/status/2130670375285477579",
+      }),
+    });
+    expect((await removed.json() as any).x_post_urls).toEqual([]);
+  });
+
   it("persists a per-channel Shorts display preference", async () => {
     network.use(
       channelListHandler("UCexample", "Example Channel"),

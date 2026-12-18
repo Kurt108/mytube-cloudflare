@@ -54,6 +54,8 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
   .video { display: block; }
   .thumb-wrap { position: relative; aspect-ratio: 16/9; overflow: hidden; border-radius: 8px; background: var(--chip); }
+  .video-x .thumb-wrap { aspect-ratio: auto; min-height: 120px; overflow: visible; background: transparent; }
+  .video-x .twitter-tweet { margin: 0 !important; }
   .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .thumb-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
   .play-trigger { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; position: relative; }
@@ -254,6 +256,58 @@ function addedVideos() {
   return (state.pinned_video_urls || []).slice().reverse().map(url => videosByUrl.get(url)).filter(Boolean);
 }
 
+function xPostVideo(url) {
+  const statusId = url.match(/\/status\/(\d+)$/)?.[1];
+  if (!statusId) return null;
+  return {
+    id: `x:${statusId}`,
+    provider: "x",
+    title: "Video post on X",
+    url,
+    thumbnail: "",
+    duration: 0,
+    timestamp: null,
+    channel_id: "",
+    is_new: true,
+  };
+}
+
+let xWidgetsPromise = null;
+function loadXWidgets() {
+  if (window.twttr?.widgets?.load) return Promise.resolve(window.twttr);
+  if (xWidgetsPromise) return xWidgetsPromise;
+  xWidgetsPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.id = "x-embed-sdk";
+    script.src = "https://platform.twitter.com/widgets.js";
+    script.async = true;
+    script.onload = () => window.twttr?.widgets
+      ? resolve(window.twttr)
+      : reject(new Error("X embed couldn't be loaded."));
+    script.onerror = () => reject(new Error("X embed couldn't be loaded."));
+    document.head.appendChild(script);
+  });
+  return xWidgetsPromise;
+}
+
+function renderXEmbed(container, video) {
+  const quote = document.createElement("blockquote");
+  quote.className = "twitter-tweet";
+  const link = document.createElement("a");
+  link.href = video.url;
+  link.textContent = "View post on X";
+  quote.appendChild(link);
+  container.appendChild(quote);
+  loadXWidgets()
+    .then(twttr => twttr.widgets.load(container))
+    .catch(() => {
+      const note = document.createElement("div");
+      note.className = "play-error";
+      note.textContent = "X couldn't embed this post here. It may be private, deleted, or unavailable.";
+      container.appendChild(note);
+    });
+}
+
 function isChannelSubscribed(channelId) {
   return state.channels.some(ch => ch.id === channelId);
 }
@@ -420,7 +474,7 @@ async function removeChannel(sourceUrl) {
 }
 
 async function addVideo() {
-  const url = prompt("YouTube video URL:");
+  const url = prompt("YouTube video or public X post URL:");
   if (!url) return;
   const res = await apiFetch("/api/videos", {
     method: "POST",
@@ -524,10 +578,12 @@ function videoCard(v) {
   const watched = isWatched(v.id);
   const fav = isFavorite(v.id);
   const dismissed = isDismissed(v.id);
-  const subscribed = isChannelSubscribed(v.channel_id);
+  const subscribed = v.provider !== "x" && isChannelSubscribed(v.channel_id);
   const el = document.createElement("div");
-  el.className = "video";
-  const thumbHtml = `<button class="play-trigger" title="Play"><img src="${v.thumbnail}" loading="lazy" alt=""></button>
+  el.className = v.provider === "x" ? "video video-x" : "video";
+  const thumbHtml = v.provider === "x"
+    ? ""
+    : `<button class="play-trigger" title="Play"><img src="${v.thumbnail}" loading="lazy" alt=""></button>
       <span class="dur">${fmtDur(v.duration)}</span>`;
   el.innerHTML = `
     <div class="thumb-wrap"></div>
@@ -536,17 +592,24 @@ function videoCard(v) {
       <button class="watch-btn ${watched ? "on" : ""}">${watched ? "Watched" : "Mark watched"}</button>
       <button class="fav-btn ${fav ? "on" : ""}">${fav ? "★ Favorite" : "☆ Favorite"}</button>
       <button class="dismiss-btn ${dismissed ? "on" : ""}">${dismissed ? "Dismissed" : "Dismiss"}</button>
-      <button class="channel-subscribe-btn" ${subscribed ? "disabled" : ""}>${subscribed ? "Channel subscribed" : "Subscribe to this channel"}</button>
+      ${v.provider === "x" ? "" : `<button class="channel-subscribe-btn" ${subscribed ? "disabled" : ""}>${subscribed ? "Channel subscribed" : "Subscribe to this channel"}</button>`}
     </div>`;
   const thumbWrap = el.querySelector(".thumb-wrap");
-  thumbWrap.dataset.thumbHtml = thumbHtml;
-  thumbWrap.dataset.videoId = v.id;
-  thumbWrap.innerHTML = thumbHtml;
-  wireThumb(thumbWrap);
+  const titleLink = el.querySelector(".video-title a");
+  titleLink.href = safeHref(v.url);
+  titleLink.textContent = v.title;
+  if (v.provider === "x") {
+    renderXEmbed(thumbWrap, v);
+  } else {
+    thumbWrap.dataset.thumbHtml = thumbHtml;
+    thumbWrap.dataset.videoId = v.id;
+    thumbWrap.innerHTML = thumbHtml;
+    wireThumb(thumbWrap);
+  }
   el.querySelector(".watch-btn").onclick = () => toggle("watched", v.id, !watched);
   el.querySelector(".fav-btn").onclick = () => toggle("favorite", v.id, !fav, v);
   el.querySelector(".dismiss-btn").onclick = () => toggle("dismissed", v.id, !dismissed);
-  if (!subscribed) {
+  if (v.provider !== "x" && !subscribed) {
     el.querySelector(".channel-subscribe-btn").onclick = () => subscribeToVideoChannel(v);
   }
   return el;
@@ -677,8 +740,21 @@ function renderHome(filterChannelId) {
     section.appendChild(grid);
     main.appendChild(section);
   }
+  const addedXVideos = filterChannelId ? [] : (state.x_post_urls || [])
+    .slice().reverse().map(xPostVideo).filter(Boolean)
+    .filter(video => !isWatched(video.id) && !isFavorite(video.id) && !isDismissed(video.id));
+  if (addedXVideos.length > 0) {
+    const section = document.createElement("section");
+    section.className = "channel";
+    section.innerHTML = "<h2>Added X videos</h2>";
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    addedXVideos.forEach(video => grid.appendChild(videoCard(video)));
+    section.appendChild(grid);
+    main.appendChild(section);
+  }
   const hasUnwatchedVideos = [...visibleByChannel.values()].some(videos => videos.length > 0);
-  if (recentAddedVideos.length === 0 && !hasUnwatchedVideos && !filterChannelId) {
+  if (recentAddedVideos.length === 0 && addedXVideos.length === 0 && !hasUnwatchedVideos && !filterChannelId) {
     main.innerHTML = '<div class="empty">No unwatched videos.</div>';
   }
   for (const ch of channels) {
@@ -735,6 +811,10 @@ function renderPinned(channelId) {
 function renderFlatList(videoIds, emptyMsg) {
   const main = document.getElementById("main");
   const byId = { ...state.video_cache };
+  for (const url of state.x_post_urls || []) {
+    const video = xPostVideo(url);
+    if (video) byId[video.id] = video;
+  }
   for (const ch of state.channels) for (const v of ch.videos) byId[v.id] = v;
   for (const ch of (state.pinned_channels || [])) for (const v of ch.videos) byId[v.id] = v;
   const videos = videoIds.map(id => byId[id]).filter(Boolean);
@@ -792,7 +872,7 @@ function renderSettings() {
   const headRow = document.createElement("tr");
   headRow.innerHTML = "<th>Your manually-added videos</th><th></th>";
   videoTable.appendChild(headRow);
-  for (const url of (state.pinned_video_urls || [])) {
+  for (const url of [...(state.pinned_video_urls || []), ...(state.x_post_urls || [])]) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
     td.textContent = url;
