@@ -2,9 +2,8 @@ import { bestThumbnail, parseDuration, toUnixTimestamp } from "./validators";
 import type { ChannelData, VideoEntry } from "./types";
 
 const API_BASE = "https://www.googleapis.com/youtube/v3";
-const VIDEOS_PER_CHANNEL = 10;
-const SHORT_MAX_SECONDS = 60;
-const FETCH_LIMIT = 30; // over-fetch before filtering out Shorts, same as generate.py
+const SHORT_MAX_SECONDS = 180;
+const FETCH_LIMIT = 50;
 
 export class YouTubeAPIError extends Error {}
 
@@ -77,10 +76,10 @@ export async function fetchChannel(
     is_new: false,
   }));
 
-  // Keep the newest 10 long-form videos and retain recent Shorts separately for the per-channel
-  // display toggle. Filtering before slicing preserves long-form videos mixed with Shorts.
-  const videos = entries.filter((entry) => entry.duration >= SHORT_MAX_SECONDS).slice(0, VIDEOS_PER_CHANNEL);
-  const shorts = entries.filter((entry) => entry.duration < SHORT_MAX_SECONDS);
+  // The Data API doesn't identify Shorts directly. Use YouTube's current three-minute limit as
+  // a duration-based approximation and retain them separately for the per-channel toggle.
+  const videos = entries.filter((entry) => entry.duration > SHORT_MAX_SECONDS);
+  const shorts = entries.filter((entry) => entry.duration <= SHORT_MAX_SECONDS);
 
   return {
     id: channel.id,
