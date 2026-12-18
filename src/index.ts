@@ -222,7 +222,6 @@ export class MytubeStore extends DurableObject<Env> {
   private async account(name: string, body: Record<string, unknown>): Promise<Response> {
     const action = body.action;
     const state = this.getState();
-    const user = state.users[name];
     if (action === "delete") {
       delete state.users[name];
       this.saveState(state);
@@ -232,8 +231,11 @@ export class MytubeStore extends DurableObject<Env> {
       const password = typeof body.password === "string" ? body.password : "";
       if (!password) return jsonResponse(400, { error: "password required" });
       const credentials = await hashPassword(password);
-      state.users[name] = { ...user, ...credentials };
-      this.saveState(state);
+      const latestState = this.getState();
+      const latestUser = latestState.users[name];
+      if (!latestUser) return jsonResponse(401, { error: "unauthorized" });
+      latestState.users[name] = { ...latestUser, ...credentials };
+      this.saveState(latestState);
       return jsonResponse(200, { ok: true });
     }
     return jsonResponse(400, { error: "action required" });
