@@ -63,6 +63,7 @@ describe("MytubeStore Worker — Task 2: login/register/check-username", () => {
     expect(loginBody).not.toHaveProperty("hash");
     expect(loginBody.username).toBe(username);
     expect(loginBody.channel_urls).toEqual([]);
+    expect(loginBody.display_shorts).toEqual([]);
   });
 
   it("rejects wrong parole on register", async () => {
@@ -338,6 +339,45 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     expect(body.channel_urls).toEqual(["https://www.youtube.com/@examplechannel/videos"]);
     expect(body.channels).toHaveLength(1);
     expect(body.channels[0].videos.map((v: any) => v.id)).toEqual(["cv1", "cv2"]);
+  });
+
+  it("persists a per-channel Shorts display preference", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["long1", "short1"]),
+      videosHandler([{ id: "long1", durationSeconds: 120 }, { id: "short1", durationSeconds: 30 }]),
+    );
+    const username = newUsername("shortspref");
+    await register(username);
+    const added = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+    });
+    const addedBody = (await added.json()) as any;
+    expect(addedBody.display_shorts).toEqual([]);
+    expect(addedBody.channels[0].shorts.map((video: any) => video.id)).toEqual(["short1"]);
+
+    const enabled = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "set_shorts", channelId: "UCexample", enabled: true }),
+    });
+    expect((await enabled.json() as any).display_shorts).toEqual(["UCexample"]);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    expect((await login.json() as any).display_shorts).toEqual(["UCexample"]);
+
+    const disabled = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "set_shorts", channelId: "UCexample", enabled: false }),
+    });
+    expect((await disabled.json() as any).display_shorts).toEqual([]);
   });
 
   it("adding an invalid channel URL 400s before touching the network", async () => {
@@ -757,6 +797,7 @@ describe("MytubeStore Worker — Task 10: migration import endpoints", () => {
     expect(login.status).toBe(200);
     const body = (await login.json()) as any;
     expect(body.channel_urls).toEqual(["https://www.youtube.com/@legacy/videos"]);
+    expect(body.display_shorts).toEqual([]);
   });
 
   it("an old 200k-iteration password hash silently fails login after import, rather than crashing", async () => {

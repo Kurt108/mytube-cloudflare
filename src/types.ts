@@ -15,6 +15,7 @@ export interface ChannelData {
   url: string;
   source_url: string;
   videos: VideoEntry[];
+  shorts: VideoEntry[];
 }
 
 export interface PinnedChannelData extends ChannelData {
@@ -29,6 +30,7 @@ export interface User {
   watched: string[];
   favorites: string[];
   dismissed: string[];
+  display_shorts: string[];
   video_cache: Record<string, VideoEntry>;
   channels: ChannelData[];
   pinned_channels: PinnedChannelData[];

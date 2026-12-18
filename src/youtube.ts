@@ -77,9 +77,10 @@ export async function fetchChannel(
     is_new: false,
   }));
 
-  // filter out Shorts, THEN slice to the newest 10 — slicing first would silently drop long-form
-  // videos whenever Shorts are mixed in among the 30 most recent uploads.
+  // Keep the newest 10 long-form videos and retain recent Shorts separately for the per-channel
+  // display toggle. Filtering before slicing preserves long-form videos mixed with Shorts.
   const videos = entries.filter((entry) => entry.duration >= SHORT_MAX_SECONDS).slice(0, VIDEOS_PER_CHANNEL);
+  const shorts = entries.filter((entry) => entry.duration < SHORT_MAX_SECONDS);
 
   return {
     id: channel.id,
@@ -87,6 +88,7 @@ export async function fetchChannel(
     url: `https://www.youtube.com/channel/${channel.id}`,
     source_url: url,
     videos,
+    shorts,
   };
 }
 

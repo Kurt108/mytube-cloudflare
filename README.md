@@ -2,6 +2,8 @@
 
 The app runs as a Cloudflare Worker and serves the existing `public/` UI. A single SQLite-backed Durable Object stores all user state — channel subscriptions, pinned videos, watched/favorite/dismissed history, and the cached video listings themselves. A Cloudflare Cron Trigger replaces the old nightly VPS cron job, calling the YouTube Data API v3 directly from the Worker instead of shelling out to `yt-dlp`. No R2, paid database, or external storage service is used.
 
+Shorts are hidden by default. Each subscribed channel has a **Display shorts** toggle, and its preference is saved with the user's account.
+
 ## Local development
 
 Requirements: Node.js 22.12 or newer and an authenticated Cloudflare account for deployment.
