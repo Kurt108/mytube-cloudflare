@@ -99,6 +99,7 @@ Import endpoints require the secret and become permanently unavailable after `/c
 | `POST /api/reset-password` | New. Resets a user's password given the registration parole, mirroring kauftracker's reset flow. |
 | `POST /api/account` | `delete` / `change_password`, authenticated via `X-Mytube-User` / `X-Mytube-Pass` headers, same as before. |
 | `POST /api/channels`, `/api/videos` | `add` / `remove`, same request/response shape as before, minus the `data_file` field — `channels`/`pinned_channels` now come back inline on every response. |
+| `POST /api/share-recipients` | Authenticated. Returns the sorted usernames of other registered users for the share dropdown. |
 | `POST /api/share` | Authenticated. Takes `recipient`, `type` (`video` or `channel`), and `url`; adds a shared video or channel subscription to another MyTube user's account. |
 | `POST /api/watched`, `/api/favorite`, `/api/dismissed` | Unchanged. |
 | `POST /api/search` | Now backed by the YouTube Data API v3 (`search.list` + `videos.list`) instead of `yt-dlp`, which can't run inside a Worker. |

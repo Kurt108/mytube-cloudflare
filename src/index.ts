@@ -188,6 +188,7 @@ export class MytubeStore extends DurableObject<Env> {
     if (pathname === "/api/account") return this.account(name, body);
     if (pathname === "/api/channels") return this.channels(name, body);
     if (pathname === "/api/videos") return this.videos(name, body);
+    if (pathname === "/api/share-recipients") return this.shareRecipients(name);
     if (pathname === "/api/share") return this.share(name, body);
     if (pathname === "/api/watched") return this.toggleVideoSet(name, "watched", body);
     if (pathname === "/api/favorite") return this.toggleVideoSet(name, "favorites", body);
@@ -552,6 +553,14 @@ export class MytubeStore extends DurableObject<Env> {
     const response: Record<string, unknown> = { shared: true, recipient: recipientName };
     if (notice) response.notice = notice;
     return jsonResponse(200, response);
+  }
+
+  private shareRecipients(name: string): Response {
+    const usernames = Object.entries(this.getState().users)
+      .filter(([username, user]) => username !== name && Boolean(user.hash))
+      .map(([username]) => username)
+      .sort();
+    return jsonResponse(200, { usernames });
   }
 
   private async login(body: Record<string, unknown>): Promise<Response> {

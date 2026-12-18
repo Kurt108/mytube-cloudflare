@@ -639,6 +639,23 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
 });
 
 describe("MytubeStore Worker — /api/share", () => {
+  it("lists other registered users as share recipients", async () => {
+    const sender = newUsername("recipientlist");
+    const recipientB = newUsername("recipientb");
+    const recipientA = newUsername("recipienta");
+    await register(sender);
+    await register(recipientB);
+    await register(recipientA);
+
+    const response = await SELF.fetch("https://mytube.test/api/share-recipients", {
+      method: "POST",
+      headers: authHeaders(sender),
+      body: JSON.stringify({}),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ usernames: [recipientA, recipientB] });
+  });
+
   it("adds a shared YouTube video to the recipient's manual videos", async () => {
     network.use(videosHandler([], {
       id: "sharedVideo01",

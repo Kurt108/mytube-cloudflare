@@ -88,6 +88,15 @@
     border-radius: 50%; animation: loading-spin .8s linear infinite;
   }
   @keyframes loading-spin { to { transform: rotate(360deg); } }
+  #shareDialog { width: min(360px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); }
+  #shareDialog::backdrop { background: rgba(0, 0, 0, .55); }
+  #shareDialog h2 { margin: 0 0 16px; font-size: 18px; }
+  #shareDialog label { display: block; margin-bottom: 6px; font-size: 13px; }
+  #shareRecipient { width: 100%; padding: 9px; border: 1px solid var(--input-border); border-radius: 6px; background: var(--input-bg); color: var(--fg); }
+  .share-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .share-dialog-actions button { padding: 8px 12px; border: 0; border-radius: 6px; background: var(--chip); color: var(--fg); cursor: pointer; }
+  .share-dialog-actions button[type="submit"] { background: var(--accent); color: var(--accent-fg); }
+  .share-dialog-actions button:disabled { opacity: .6; cursor: wait; }
 
   .settings-table { border-collapse: collapse; width: 100%; max-width: 600px; }
   .settings-table th, .settings-table td { border-bottom: 1px solid var(--border); padding: 8px 12px; text-align: left; font-size: 14px; }
@@ -134,6 +143,19 @@
     <span>Thinking...</span>
   </div>
 </div>
+
+<dialog id="shareDialog" aria-labelledby="shareDialogTitle">
+  <form id="shareForm">
+    <h2 id="shareDialogTitle">Share with a MyTube user</h2>
+    <label for="shareRecipient">Username</label>
+    <select id="shareRecipient" required></select>
+    <div id="shareError" class="gate-error" role="alert"></div>
+    <div class="share-dialog-actions">
+      <button type="button" id="shareCancel">Cancel</button>
+      <button type="submit" id="shareSubmit">Share</button>
+    </div>
+  </form>
+</dialog>
 
 <div id="gate">
   <form id="gateForm">
@@ -192,6 +214,7 @@
 <script>
 let state = null;  // user slice from /api/login or a mutating endpoint: { username, channel_urls, channels, pinned_channels, watched, favorites, dismissed, generated }
 let currentView = "home"; // home | watched | favorites | dismissed | settings | channel:<id>
+let pendingShare = null;
 const DEFAULT_VIDEOS_PER_CHANNEL = 12;
 const MORE_VIDEOS_PER_CHANNEL = 12;
 let videosPerChannel = DEFAULT_VIDEOS_PER_CHANNEL;
@@ -362,7 +385,7 @@ async function loadMoreChannelVideos(channelIds) {
   }
 }
 
-function channelHeading(ch) {
+function channelHeading(ch, canShare = false) {
   const heading = document.createElement("div");
   heading.className = "channel-heading";
   const h2 = document.createElement("h2");
@@ -383,12 +406,14 @@ function channelHeading(ch) {
   shortsButton.onclick = () => setDisplayShorts(ch.id, !enabled);
   heading.appendChild(shortsButton);
 
-  const shareButton = document.createElement("button");
-  shareButton.type = "button";
-  shareButton.className = "shorts-toggle";
-  shareButton.textContent = "Share channel";
-  shareButton.onclick = () => shareWithUser("channel", ch.url);
-  heading.appendChild(shareButton);
+  if (canShare) {
+    const shareButton = document.createElement("button");
+    shareButton.type = "button";
+    shareButton.className = "shorts-toggle";
+    shareButton.textContent = "Share channel";
+    shareButton.onclick = () => shareWithUser("channel", ch.url);
+    heading.appendChild(shareButton);
+  }
   return heading;
 }
 
@@ -397,20 +422,74 @@ function isFavorite(videoId) { return state.favorites.includes(videoId); }
 function isDismissed(videoId) { return state.dismissed.includes(videoId); }
 
 async function shareWithUser(type, url) {
-  const recipient = prompt("Share with MyTube username:");
-  if (!recipient) return;
-  const res = await apiFetch("/api/share", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ recipient: recipient.trim(), type, url }),
-  });
-  const body = await res.json();
-  if (!res.ok) {
-    alert(body.error || "Couldn't share.");
-    return;
+  try {
+    const res = await apiFetch("/api/share-recipients", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      alert(body.error || "Couldn't load MyTube users.");
+      return;
+    }
+    if (body.usernames.length === 0) {
+      alert("There are no other MyTube users to share with.");
+      return;
+    }
+    const select = document.getElementById("shareRecipient");
+    select.replaceChildren();
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "Select a username";
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    select.appendChild(placeholder);
+    for (const username of body.usernames) {
+      const option = document.createElement("option");
+      option.value = username;
+      option.textContent = username;
+      select.appendChild(option);
+    }
+    document.getElementById("shareError").textContent = "";
+    pendingShare = { type, url };
+    document.getElementById("shareDialog").showModal();
+  } catch (error) {
+    alert(error instanceof Error ? error.message : "Couldn't load MyTube users.");
   }
-  alert(body.notice ? `Shared with ${body.recipient}. ${body.notice}` : `Shared with ${body.recipient}.`);
 }
+
+document.getElementById("shareForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const recipient = document.getElementById("shareRecipient").value;
+  if (!recipient || !pendingShare) return;
+  const submit = document.getElementById("shareSubmit");
+  const error = document.getElementById("shareError");
+  submit.disabled = true;
+  error.textContent = "";
+  try {
+    const res = await apiFetch("/api/share", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient, ...pendingShare }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || "Couldn't share.");
+    document.getElementById("shareDialog").close();
+    pendingShare = null;
+    alert(body.notice ? `Shared with ${body.recipient}. ${body.notice}` : `Shared with ${body.recipient}.`);
+  } catch (error) {
+    document.getElementById("shareError").textContent =
+      error instanceof Error ? error.message : "Couldn't share.";
+  } finally {
+    submit.disabled = false;
+  }
+};
+
+document.getElementById("shareCancel").onclick = () => {
+  document.getElementById("shareDialog").close();
+  pendingShare = null;
+};
 
 async function toggle(bucket, videoId, on, video) {
   const res = await apiFetch(`/api/${bucket}`, {
@@ -617,7 +696,6 @@ function videoCard(v) {
       <button class="fav-btn ${fav ? "on" : ""}">${fav ? "★ Favorite" : "☆ Favorite"}</button>
       <button class="dismiss-btn ${dismissed ? "on" : ""}">${dismissed ? "Dismissed" : "Dismiss"}</button>
       <button class="share-video-btn">Share video</button>
-      ${v.provider === "x" ? "" : `<button class="share-channel-btn">Share channel</button>`}
       ${v.provider === "x" ? "" : `<button class="channel-subscribe-btn" ${subscribed ? "disabled" : ""}>${subscribed ? "Channel subscribed" : "Subscribe to this channel"}</button>`}
     </div>`;
   const thumbWrap = el.querySelector(".thumb-wrap");
@@ -636,10 +714,6 @@ function videoCard(v) {
   el.querySelector(".fav-btn").onclick = () => toggle("favorite", v.id, !fav, v);
   el.querySelector(".dismiss-btn").onclick = () => toggle("dismissed", v.id, !dismissed);
   el.querySelector(".share-video-btn").onclick = () => shareWithUser("video", v.url);
-  if (v.provider !== "x") {
-    el.querySelector(".share-channel-btn").onclick = () =>
-      shareWithUser("channel", `https://www.youtube.com/channel/${v.channel_id}`);
-  }
   if (v.provider !== "x" && !subscribed) {
     el.querySelector(".channel-subscribe-btn").onclick = () => subscribeToVideoChannel(v);
   }
@@ -779,7 +853,7 @@ function renderHome(filterChannelId) {
     if (unwatched.length === 0 && !filterChannelId) continue;
     const section = document.createElement("section");
     section.className = "channel";
-    section.appendChild(channelHeading(ch));
+    section.appendChild(channelHeading(ch, Boolean(filterChannelId)));
     if (unwatched.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty";
