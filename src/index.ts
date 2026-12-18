@@ -332,8 +332,60 @@ export class MytubeStore extends DurableObject<Env> {
     return { failedChannels, failedPinned };
   }
 
+  private async refreshChannel(name: string, channelId: string, pageToken?: string): Promise<void> {
+    const user = this.getState().users[name];
+    const previous = user.channels.find((channel) => channel.id === channelId);
+    if (!previous) throw new Error("channel not found");
+
+    const channel = await fetchChannel(
+      previous.source_url,
+      this.env.YOUTUBE_API_KEY ?? "",
+      fetch,
+      pageToken,
+    );
+    const previousIds = new Set(
+      [...(previous.videos ?? []), ...(previous.shorts ?? [])].map((video) => video.id),
+    );
+    channel.videos = channel.videos.map((video) => ({ ...video, is_new: !previousIds.has(video.id) }));
+    channel.shorts = channel.shorts.map((video) => ({ ...video, is_new: !previousIds.has(video.id) }));
+
+    const latestState = this.getState();
+    const latestUser = latestState.users[name];
+    const channelIndex = latestUser?.channels.findIndex((item) => item.id === channelId) ?? -1;
+    if (!latestUser || channelIndex < 0) return;
+
+    if (pageToken) {
+      const current = latestUser.channels[channelIndex];
+      const mergeVideos = (existing: ChannelData["videos"], incoming: ChannelData["videos"]) => {
+        const byId = new Map(existing.map((video) => [video.id, video]));
+        for (const video of incoming) byId.set(video.id, video);
+        return [...byId.values()];
+      };
+      channel.videos = mergeVideos(current.videos ?? [], channel.videos);
+      channel.shorts = mergeVideos(current.shorts ?? [], channel.shorts);
+    }
+
+    latestUser.channels[channelIndex] = channel;
+    latestUser.generated = new Date().toISOString();
+    this.saveState(latestState);
+  }
+
   private async channels(name: string, body: Record<string, unknown>): Promise<Response> {
     const action = body.action;
+    if (action === "load_more") {
+      const channelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
+      if (!channelId) return jsonResponse(400, { error: "channelId required" });
+      const channel = this.getState().users[name].channels.find((item) => item.id === channelId);
+      if (!channel) return jsonResponse(404, { error: "channel not found" });
+      if (channel.next_page_token === null) return jsonResponse(200, userSlice(this.getState(), name));
+      try {
+        await this.refreshChannel(name, channelId, channel.next_page_token ?? undefined);
+      } catch {
+        return jsonResponse(502, { error: "couldn't load more channel videos" });
+      }
+      return jsonResponse(200, userSlice(this.getState(), name));
+    }
+
     if (action === "set_shorts") {
       const channelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
       if (!channelId || typeof body.enabled !== "boolean") {
@@ -348,7 +400,17 @@ export class MytubeStore extends DurableObject<Env> {
         ? [...new Set([...user.display_shorts, channelId])]
         : user.display_shorts.filter((id) => id !== channelId);
       this.saveState(state);
-      return jsonResponse(200, userSlice(state, name));
+      let notice: string | undefined;
+      if (body.enabled) {
+        try {
+          await this.refreshChannel(name, channelId);
+        } catch {
+          notice = RETRY_NOTICE;
+        }
+      }
+      const response = userSlice(this.getState(), name);
+      if (notice) response.notice = notice;
+      return jsonResponse(200, response);
     }
 
     const rawUrl = typeof body.url === "string" ? body.url.trim() : "";

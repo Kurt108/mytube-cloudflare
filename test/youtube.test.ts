@@ -19,7 +19,7 @@ function videoItem(id: string, durationSeconds: number, publishedAt: string) {
   };
 }
 
-function channelFixture(videoItems: ReturnType<typeof videoItem>[]): (url: string) => Response {
+function channelFixture(videoItems: ReturnType<typeof videoItem>[], nextPageToken?: string): (url: string) => Response {
   const playlistItems = videoItems.map((v) => ({ contentDetails: { videoId: v.id } }));
   return (url: string) => {
     if (url.includes("/channels?")) {
@@ -33,7 +33,9 @@ function channelFixture(videoItems: ReturnType<typeof videoItem>[]): (url: strin
         ],
       });
     }
-    if (url.includes("/playlistItems?")) return jsonResponse({ items: playlistItems });
+    if (url.includes("/playlistItems?")) {
+      return jsonResponse({ items: playlistItems, ...(nextPageToken ? { nextPageToken } : {}) });
+    }
     if (url.includes("/videos?")) return jsonResponse({ items: videoItems });
     throw new Error(`unexpected url: ${url}`);
   };
@@ -72,6 +74,16 @@ describe("fetchChannel", () => {
     expect(channel.videos).toHaveLength(45);
     expect(channel.videos.map((v) => v.id)).toEqual(longs.map((v) => v.id));
     expect(channel.shorts.map((v) => v.id)).toEqual(shorts.map((v) => v.id));
+  });
+
+  it("requests and returns the next uploads page token", async () => {
+    const items = [videoItem("page2", 240, "2026-01-02T00:00:00Z")];
+    const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
+    const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any, "next");
+    const playlistRequest = fetchImpl.mock.calls.find(([url]) => url.includes("/playlistItems?"))?.[0];
+    expect(new URL(playlistRequest!).searchParams.get("pageToken")).toBe("next");
+    expect(channel.videos.map((video) => video.id)).toEqual(["page2"]);
+    expect(channel.next_page_token).toBeNull();
   });
 
   it("throws YouTubeAPIError when channels.list returns no items", async () => {

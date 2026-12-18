@@ -281,7 +281,30 @@ async function setDisplayShorts(channelId, enabled) {
     return;
   }
   state = await res.json();
+  if (state.notice) alert(state.notice);
   render();
+}
+
+async function loadMoreChannelVideos(channelIds) {
+  try {
+    for (const channelId of channelIds) {
+      const res = await apiFetch("/api/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "load_more", channelId }),
+      });
+      if (!res.ok) {
+        const body = await res.json();
+        alert(body.error || "Couldn't load more videos.");
+        return false;
+      }
+      state = await res.json();
+    }
+    return true;
+  } catch (error) {
+    alert(error instanceof Error ? error.message : "Couldn't load more videos.");
+    return false;
+  }
 }
 
 function channelHeading(ch) {
@@ -617,7 +640,12 @@ function renderHome(filterChannelId) {
     );
     return [ch.id, candidates];
   }));
-  const moreAvailable = [...visibleByChannel.values()].some(videos => videos.length > videosPerChannel);
+  const channelsToFetch = channels.filter(ch =>
+    (visibleByChannel.get(ch.id) || []).length <= videosPerChannel && ch.next_page_token !== null
+  );
+  const moreAvailable = [...visibleByChannel.entries()].some(([channelId, videos]) =>
+    videos.length > videosPerChannel || channelsToFetch.some(ch => ch.id === channelId)
+  );
   if (channels.length > 0) {
     const toolbar = document.createElement("div");
     toolbar.className = "home-toolbar";
@@ -626,7 +654,12 @@ function renderHome(filterChannelId) {
       loadMore.type = "button";
       loadMore.className = "load-more-btn";
       loadMore.textContent = `Load ${MORE_VIDEOS_PER_CHANNEL} more`;
-      loadMore.onclick = () => {
+      loadMore.onclick = async () => {
+        loadMore.disabled = true;
+        if (!(await loadMoreChannelVideos(channelsToFetch.map(ch => ch.id)))) {
+          loadMore.disabled = false;
+          return;
+        }
         videosPerChannel += MORE_VIDEOS_PER_CHANNEL;
         render();
       };

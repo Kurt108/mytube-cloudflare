@@ -305,7 +305,7 @@ function videosHandler(
       });
     }
     return HttpResponse.json({
-      items: channelVideos.map((v) => ({
+      items: channelVideos.filter((v) => requestedId.split(",").includes(v.id)).map((v) => ({
         id: v.id,
         snippet: {
           title: `title-${v.id}`,
@@ -378,6 +378,73 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
       body: JSON.stringify({ action: "set_shorts", channelId: "UCexample", enabled: false }),
     });
     expect((await disabled.json() as any).display_shorts).toEqual([]);
+  });
+
+  it("refreshes cached channel videos when enabling Shorts", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["short1"]),
+      videosHandler([{ id: "short1", durationSeconds: 120 }]),
+    );
+    const username = newUsername("refreshshorts");
+    await register(username);
+    const stub = env.MYTUBE_STORE.get(env.MYTUBE_STORE.idFromName("mytube-global"));
+    await runInDurableObject(stub, (_instance, durableState) => {
+      const row = [...durableState.storage.sql.exec<{ value: string }>("SELECT value FROM app_state WHERE id = 1")][0];
+      const appState = JSON.parse(row.value);
+      appState.users[username].channel_urls = ["https://www.youtube.com/@examplechannel/videos"];
+      appState.users[username].channels = [{
+        id: "UCexample",
+        name: "Example Channel",
+        url: "https://www.youtube.com/channel/UCexample",
+        source_url: "https://www.youtube.com/@examplechannel/videos",
+        videos: [],
+        shorts: [],
+      }];
+      durableState.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(appState));
+    });
+
+    const response = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "set_shorts", channelId: "UCexample", enabled: true }),
+    });
+    const body = await response.json() as any;
+    expect(body.channels[0].shorts.map((video: any) => video.id)).toEqual(["short1"]);
+  });
+
+  it("loads the next YouTube uploads page on demand", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      http.get("https://www.googleapis.com/youtube/v3/playlistItems", ({ request }) => {
+        const pageToken = new URL(request.url).searchParams.get("pageToken");
+        return HttpResponse.json({
+          items: [{ contentDetails: { videoId: pageToken ? "page2" : "page1" } }],
+          ...(!pageToken ? { nextPageToken: "next-page" } : {}),
+        });
+      }),
+      videosHandler([
+        { id: "page1", durationSeconds: 240 },
+        { id: "page2", durationSeconds: 240 },
+      ]),
+    );
+    const username = newUsername("loadmore");
+    await register(username);
+    const added = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+    });
+    expect((await added.json() as any).channels[0].next_page_token).toBe("next-page");
+
+    const loaded = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "load_more", channelId: "UCexample" }),
+    });
+    const body = await loaded.json() as any;
+    expect(body.channels[0].videos.map((video: any) => video.id)).toEqual(["page1", "page2"]);
+    expect(body.channels[0].next_page_token).toBeNull();
   });
 
   it("adding an invalid channel URL 400s before touching the network", async () => {
