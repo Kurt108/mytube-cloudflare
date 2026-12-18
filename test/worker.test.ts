@@ -696,4 +696,137 @@ describe("MytubeStore Worker — Task 9: Cron Trigger + per-user scheduled refre
   });
 });
 
+const MIGRATION_HEADERS = { Authorization: "Bearer test-migration-secret" };
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashAtIterations(password: string, salt: string, iterations: number): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, [
+    "deriveBits",
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations },
+    key,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+describe("MytubeStore Worker — Task 10: migration import endpoints", () => {
+  it("import 401s with wrong bearer token", async () => {
+    const response = await SELF.fetch("https://mytube.test/api/admin/import/state", {
+      method: "POST",
+      headers: { ...JSON_HEADERS, Authorization: "Bearer wrong-secret" },
+      body: JSON.stringify({ users: {} }),
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it("import populates state, is retrievable via login afterward", async () => {
+    const salt = "legacy-salt";
+    const hash = await hashAtIterations("legacy-password", salt, 100_000);
+    const imported = await SELF.fetch("https://mytube.test/api/admin/import/state", {
+      method: "POST",
+      headers: { ...JSON_HEADERS, ...MIGRATION_HEADERS },
+      body: JSON.stringify({
+        users: {
+          "legacy-user": {
+            salt,
+            hash,
+            channel_urls: ["https://www.youtube.com/@legacy/videos"],
+            pinned_video_urls: [],
+            watched: [],
+            favorites: [],
+            dismissed: [],
+            video_cache: {},
+          },
+        },
+      }),
+    });
+    expect(imported.status).toBe(200);
+    expect(await imported.json()).toEqual({ imported_users: 1 });
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: "legacy-user", password: "legacy-password" }),
+    });
+    expect(login.status).toBe(200);
+    const body = (await login.json()) as any;
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@legacy/videos"]);
+  });
+
+  it("an old 200k-iteration password hash silently fails login after import, rather than crashing", async () => {
+    const salt = "legacy-salt";
+    const oldHash = await hashAtIterations("legacy-password", salt, 200_000);
+    const imported = await SELF.fetch("https://mytube.test/api/admin/import/state", {
+      method: "POST",
+      headers: { ...JSON_HEADERS, ...MIGRATION_HEADERS },
+      body: JSON.stringify({
+        users: {
+          "legacy-user": {
+            salt,
+            hash: oldHash,
+            channel_urls: [],
+            pinned_video_urls: [],
+            watched: [],
+            favorites: [],
+            dismissed: [],
+            video_cache: {},
+          },
+        },
+      }),
+    });
+    expect(imported.status).toBe(200);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: "legacy-user", password: "legacy-password" }),
+    });
+    expect(login.status).toBe(401); // Workers caps PBKDF2 at 100k; an old 200k hash never verifies again.
+  });
+
+  it("import refuses once the DO already has users and import was never started", async () => {
+    await register(newUsername("existinguser"));
+    const response = await SELF.fetch("https://mytube.test/api/admin/import/state", {
+      method: "POST",
+      headers: { ...JSON_HEADERS, ...MIGRATION_HEADERS },
+      body: JSON.stringify({ users: {} }),
+    });
+    expect(response.status).toBe(409);
+  });
+
+  it("import then complete; a second import attempt 409s", async () => {
+    const first = await SELF.fetch("https://mytube.test/api/admin/import/state", {
+      method: "POST",
+      headers: { ...JSON_HEADERS, ...MIGRATION_HEADERS },
+      body: JSON.stringify({ users: {} }),
+    });
+    expect(first.status).toBe(200);
+
+    const complete = await SELF.fetch("https://mytube.test/api/admin/import/complete", {
+      method: "POST",
+      headers: MIGRATION_HEADERS,
+      body: "{}",
+    });
+    expect(complete.status).toBe(200);
+
+    const second = await SELF.fetch("https://mytube.test/api/admin/import/state", {
+      method: "POST",
+      headers: { ...JSON_HEADERS, ...MIGRATION_HEADERS },
+      body: JSON.stringify({ users: {} }),
+    });
+    expect(second.status).toBe(409);
+  });
+});
+
+// "import 503s with no MIGRATION_SECRET configured" is not covered here: vitest.config.ts's
+// miniflare.bindings always sets a test MIGRATION_SECRET for every test in this file, and there's
+// no per-test binding override mechanism in this plugin version — so the "unset" 503 path has no
+// practical test short of a second vitest.config.ts. kauftracker's own test suite doesn't cover
+// this path either, for the same reason. The 401/409 paths above cover the rest of handleImport.
+
 export { authHeaders, newUsername, register };

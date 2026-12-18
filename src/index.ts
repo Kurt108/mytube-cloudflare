@@ -125,6 +125,25 @@ export class MytubeStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(state));
   }
 
+  private setting(key: string): string | null {
+    for (const row of this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)) {
+      return row.value;
+    }
+    return null;
+  }
+
+  private setSetting(key: string, value: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    );
+  }
+
+  private deleteSetting(key: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM settings WHERE key = ?", key);
+  }
+
   // Public for the same reason as refreshUser — called only from scheduled() via RPC.
   async listUsernames(): Promise<string[]> {
     return Object.keys(this.getState().users);
@@ -150,6 +169,7 @@ export class MytubeStore extends DurableObject<Env> {
       return jsonResponse(400, { error: "invalid json" });
     }
 
+    if (pathname.startsWith("/api/admin/import/")) return this.handleImport(request, pathname, body);
     if (pathname === "/api/login") return this.login(body);
     if (pathname === "/api/register") return this.register(body);
     if (pathname === "/api/check-username") return this.checkUsername(body);
@@ -177,6 +197,45 @@ export class MytubeStore extends DurableObject<Env> {
     } catch {
       return jsonResponse(502, { error: "search failed" });
     }
+  }
+
+  private async handleImport(
+    request: Request,
+    pathname: string,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    if (!this.env.MIGRATION_SECRET) return jsonResponse(503, { error: "migration is not configured" });
+    const authorization = request.headers.get("Authorization") ?? "";
+    if (!constantTimeEqual(authorization, `Bearer ${this.env.MIGRATION_SECRET}`)) {
+      return jsonResponse(401, { error: "unauthorized" });
+    }
+    if (this.setting("legacy_import_complete") === "1") {
+      return jsonResponse(409, { error: "legacy import already completed" });
+    }
+
+    if (pathname === "/api/admin/import/state") {
+      let state: AppState;
+      try {
+        state = normalizeState(body);
+      } catch (error) {
+        return jsonResponse(400, { error: error instanceof Error ? error.message : "invalid state format" });
+      }
+      const importStarted = this.setting("legacy_import_started") === "1";
+      if (!importStarted && Object.keys(this.getState().users).length > 0) {
+        return jsonResponse(409, { error: "legacy import must start before app data is created" });
+      }
+      this.saveState(state);
+      this.setSetting("legacy_import_started", "1");
+      return jsonResponse(200, { imported_users: Object.keys(state.users).length });
+    }
+
+    if (pathname === "/api/admin/import/complete") {
+      this.setSetting("legacy_import_complete", "1");
+      this.deleteSetting("legacy_import_started");
+      return jsonResponse(200, { imported: true });
+    }
+
+    return jsonResponse(404, { error: "not found" });
   }
 
   private async toggleVideoSet(
