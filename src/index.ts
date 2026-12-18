@@ -156,7 +156,30 @@ export class MytubeStore extends DurableObject<Env> {
     if (pathname === "/api/account") return this.account(name, body);
     if (pathname === "/api/channels") return this.channels(name, body);
     if (pathname === "/api/videos") return this.videos(name, body);
+    if (pathname === "/api/watched") return this.toggleVideoSet(name, "watched", body);
+    if (pathname === "/api/favorite") return this.toggleVideoSet(name, "favorites", body);
+    if (pathname === "/api/dismissed") return this.toggleVideoSet(name, "dismissed", body);
     return jsonResponse(404, { error: "not found" });
+  }
+
+  private async toggleVideoSet(
+    name: string,
+    bucket: "watched" | "favorites" | "dismissed",
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const videoId = typeof body.videoId === "string" ? body.videoId : "";
+    if (!videoId) return jsonResponse(400, { error: "videoId required" });
+    const on = Boolean(body.on);
+
+    const state = this.getState();
+    const user = state.users[name];
+    if (on && !user[bucket].includes(videoId)) user[bucket] = [...user[bucket], videoId];
+    else if (!on) user[bucket] = user[bucket].filter((id) => id !== videoId);
+    if (bucket === "favorites" && on && body.video) {
+      user.video_cache = { ...user.video_cache, [videoId]: body.video as User["video_cache"][string] };
+    }
+    this.saveState(state);
+    return jsonResponse(200, userSlice(state, name));
   }
 
   // ponytail: refreshes one user's whole channel/pinned-video set in a single DO call; assumes

@@ -496,4 +496,81 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
   });
 });
 
+describe("MytubeStore Worker — Task 7: /api/watched, /api/favorite, /api/dismissed", () => {
+  it("marking watched twice is a no-op", async () => {
+    const username = newUsername("watchtwice");
+    await register(username);
+    for (let i = 0; i < 2; i += 1) {
+      await SELF.fetch("https://mytube.test/api/watched", {
+        method: "POST",
+        headers: authHeaders(username),
+        body: JSON.stringify({ videoId: "v1", on: true }),
+      });
+    }
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    const body = (await login.json()) as any;
+    expect(body.watched).toEqual(["v1"]);
+  });
+
+  it("unmarking removes the ID", async () => {
+    const username = newUsername("unmark");
+    await register(username);
+    await SELF.fetch("https://mytube.test/api/watched", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ videoId: "v1", on: true }),
+    });
+    const response = await SELF.fetch("https://mytube.test/api/watched", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ videoId: "v1", on: false }),
+    });
+    const body = (await response.json()) as any;
+    expect(body.watched).toEqual([]);
+  });
+
+  it("favoriting with a video payload populates video_cache; without one, it does not", async () => {
+    const username = newUsername("favcache");
+    await register(username);
+    const withPayload = await SELF.fetch("https://mytube.test/api/favorite", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ videoId: "v1", on: true, video: { id: "v1", title: "cached" } }),
+    });
+    const withBody = (await withPayload.json()) as any;
+    expect(withBody.video_cache.v1).toEqual({ id: "v1", title: "cached" });
+
+    const withoutPayload = await SELF.fetch("https://mytube.test/api/favorite", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ videoId: "v2", on: true }),
+    });
+    const withoutBody = (await withoutPayload.json()) as any;
+    expect(withoutBody.video_cache.v2).toBeUndefined();
+  });
+
+  it("dismissed toggles independently of watched/favorite", async () => {
+    const username = newUsername("dismiss");
+    await register(username);
+    await SELF.fetch("https://mytube.test/api/watched", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ videoId: "v1", on: true }),
+    });
+    const response = await SELF.fetch("https://mytube.test/api/dismissed", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ videoId: "v1", on: true }),
+    });
+    const body = (await response.json()) as any;
+    expect(body.watched).toEqual(["v1"]);
+    expect(body.dismissed).toEqual(["v1"]);
+    expect(body.favorites).toEqual([]);
+  });
+});
+
 export { authHeaders, newUsername, register };
