@@ -131,4 +131,120 @@ describe("MytubeStore Worker — Task 2: login/register/check-username", () => {
   });
 });
 
+describe("MytubeStore Worker — Task 3: account + reset-password", () => {
+  it("change_password updates the hash and old password stops working", async () => {
+    const username = newUsername("changepw");
+    await register(username);
+    const changed = await SELF.fetch("https://mytube.test/api/account", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "change_password", password: "new-password" }),
+    });
+    expect(changed.status).toBe(200);
+
+    const oldLogin = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "new-password" }),
+    });
+    expect(newLogin.status).toBe(200);
+  });
+
+  it("delete removes the user; a later login for that username 401s", async () => {
+    const username = newUsername("deleteme");
+    await register(username);
+    const deleted = await SELF.fetch("https://mytube.test/api/account", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "delete" }),
+    });
+    expect(deleted.status).toBe(200);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    expect(login.status).toBe(401);
+  });
+
+  it("reset-password with correct parole replaces the hash, keeps channel_urls intact", async () => {
+    const username = newUsername("resetpw");
+    await register(username);
+    const stub = env.MYTUBE_STORE.get(env.MYTUBE_STORE.idFromName("mytube-global"));
+    await runInDurableObject(stub, (_instance, state) => {
+      const row = [...state.storage.sql.exec<{ value: string }>("SELECT value FROM app_state WHERE id = 1")][0];
+      const appState = JSON.parse(row.value);
+      appState.users[username].channel_urls = ["https://www.youtube.com/@example/videos"];
+      state.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(appState));
+    });
+
+    const reset = await SELF.fetch("https://mytube.test/api/reset-password", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        username,
+        password: "reset-password",
+        confirmPassword: "reset-password",
+        parole: "test-registration-parole",
+      }),
+    });
+    expect(reset.status).toBe(200);
+    expect(await reset.json()).toEqual({ message: "password updated" });
+
+    const oldLogin = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "reset-password" }),
+    });
+    expect(newLogin.status).toBe(200);
+    const body = (await newLogin.json()) as { channel_urls: string[] };
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@example/videos"]);
+  });
+
+  it("reset-password 404s for an unknown username", async () => {
+    const response = await SELF.fetch("https://mytube.test/api/reset-password", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        username: newUsername("ghost"),
+        password: "reset-password",
+        confirmPassword: "reset-password",
+        parole: "test-registration-parole",
+      }),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("reset-password 403s on wrong parole", async () => {
+    const username = newUsername("wrongparole");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/reset-password", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        username,
+        password: "reset-password",
+        confirmPassword: "reset-password",
+        parole: "nope",
+      }),
+    });
+    expect(response.status).toBe(403);
+  });
+});
+
 export { authHeaders, newUsername, register };

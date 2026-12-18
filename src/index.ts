@@ -142,9 +142,12 @@ export class MytubeStore extends DurableObject<Env> {
     if (pathname === "/api/login") return this.login(body);
     if (pathname === "/api/register") return this.register(body);
     if (pathname === "/api/check-username") return this.checkUsername(body);
+    if (pathname === "/api/reset-password") return this.resetPassword(body);
 
     const name = await this.authenticatedUser(request);
     if (!name) return jsonResponse(401, { error: "unauthorized" });
+
+    if (pathname === "/api/account") return this.account(name, body);
     return jsonResponse(404, { error: "not found" });
   }
 
@@ -194,6 +197,46 @@ export class MytubeStore extends DurableObject<Env> {
     const name = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
     const taken = name in this.getState().users;
     return jsonResponse(200, { taken });
+  }
+
+  private async resetPassword(body: Record<string, unknown>): Promise<Response> {
+    if (!this.env.REGISTRATION_PAROLE) return jsonResponse(503, { error: "password reset is not configured" });
+    if (body.parole !== this.env.REGISTRATION_PAROLE) return jsonResponse(403, { error: "wrong parole" });
+    const name = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const confirmPassword = typeof body.confirmPassword === "string" ? body.confirmPassword : "";
+    if (!name || !password) return jsonResponse(400, { error: "username and password required" });
+    if (password !== confirmPassword) return jsonResponse(400, { error: "passwords do not match" });
+
+    const state = this.getState();
+    if (!state.users[name]) return jsonResponse(404, { error: "user not found" });
+    const credentials = await hashPassword(password);
+    const latestState = this.getState();
+    const user = latestState.users[name];
+    if (!user) return jsonResponse(404, { error: "user not found" });
+    latestState.users[name] = { ...user, ...credentials };
+    this.saveState(latestState);
+    return jsonResponse(200, { message: "password updated" });
+  }
+
+  private async account(name: string, body: Record<string, unknown>): Promise<Response> {
+    const action = body.action;
+    const state = this.getState();
+    const user = state.users[name];
+    if (action === "delete") {
+      delete state.users[name];
+      this.saveState(state);
+      return jsonResponse(200, { ok: true });
+    }
+    if (action === "change_password") {
+      const password = typeof body.password === "string" ? body.password : "";
+      if (!password) return jsonResponse(400, { error: "password required" });
+      const credentials = await hashPassword(password);
+      state.users[name] = { ...user, ...credentials };
+      this.saveState(state);
+      return jsonResponse(200, { ok: true });
+    }
+    return jsonResponse(400, { error: "action required" });
   }
 }
 
