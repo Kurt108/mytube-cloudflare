@@ -16,6 +16,7 @@ export interface ChannelData {
   source_url: string;
   videos: VideoEntry[];
   shorts: VideoEntry[];
+  next_page_token?: string | null;
 }
 
 export interface PinnedChannelData extends ChannelData {

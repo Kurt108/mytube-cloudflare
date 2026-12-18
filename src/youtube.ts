@@ -46,6 +46,7 @@ export async function fetchChannel(
   url: string,
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
+  pageToken?: string,
 ): Promise<ChannelData> {
   const { kind, ref } = parseChannelRef(url);
   const channelData = await apiGet("channels", { part: "snippet,contentDetails", [kind]: ref }, apiKey, fetchImpl);
@@ -54,12 +55,13 @@ export async function fetchChannel(
   const channel = channelItems[0];
   const uploadsPlaylist = channel.contentDetails.relatedPlaylists.uploads;
 
-  const playlistData = await apiGet(
-    "playlistItems",
-    { part: "contentDetails", playlistId: uploadsPlaylist, maxResults: FETCH_LIMIT },
-    apiKey,
-    fetchImpl,
-  );
+  const playlistParams: Record<string, string | number> = {
+    part: "contentDetails",
+    playlistId: uploadsPlaylist,
+    maxResults: FETCH_LIMIT,
+  };
+  if (pageToken) playlistParams.pageToken = pageToken;
+  const playlistData = await apiGet("playlistItems", playlistParams, apiKey, fetchImpl);
   const videoIds: string[] = (playlistData.items ?? []).map((item: any) => item.contentDetails.videoId);
   const videosData = videoIds.length
     ? await apiGet("videos", { part: "snippet,contentDetails", id: videoIds.join(",") }, apiKey, fetchImpl)
@@ -88,6 +90,7 @@ export async function fetchChannel(
     source_url: url,
     videos,
     shorts,
+    next_page_token: playlistData.nextPageToken ?? null,
   };
 }
 
