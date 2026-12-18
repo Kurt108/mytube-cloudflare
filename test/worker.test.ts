@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject, SELF } from "cloudflare:test";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
+import { network } from "./network";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -244,6 +246,253 @@ describe("MytubeStore Worker — Task 3: account + reset-password", () => {
       }),
     });
     expect(response.status).toBe(403);
+  });
+});
+
+const RETRY_NOTICE =
+  "Couldn't fetch that from YouTube right now (it may be temporarily blocked or rate-limited). " +
+  "Try again in a bit, or it'll retry automatically on tonight's refresh.";
+
+function channelListHandler(channelId: string, channelName: string, found = true) {
+  return http.get("https://www.googleapis.com/youtube/v3/channels", () =>
+    HttpResponse.json({
+      items: found
+        ? [
+            {
+              id: channelId,
+              snippet: { title: channelName },
+              contentDetails: { relatedPlaylists: { uploads: "PLuploads" } },
+            },
+          ]
+        : [],
+    }));
+}
+
+function playlistItemsHandler(videoIds: string[]) {
+  return http.get("https://www.googleapis.com/youtube/v3/playlistItems", () =>
+    HttpResponse.json({ items: videoIds.map((id) => ({ contentDetails: { videoId: id } })) }));
+}
+
+function videosHandler(
+  channelVideos: Array<{ id: string; durationSeconds: number }>,
+  pinnedVideo?: { id: string; channelId: string; channelName: string },
+) {
+  return http.get("https://www.googleapis.com/youtube/v3/videos", ({ request }) => {
+    const requestedId = new URL(request.url).searchParams.get("id") ?? "";
+    if (pinnedVideo && requestedId === pinnedVideo.id) {
+      return HttpResponse.json({
+        items: [
+          {
+            id: pinnedVideo.id,
+            snippet: {
+              title: `title-${pinnedVideo.id}`,
+              thumbnails: { default: { url: `thumb-${pinnedVideo.id}` } },
+              publishedAt: "2026-01-01T00:00:00Z",
+              channelId: pinnedVideo.channelId,
+              channelTitle: pinnedVideo.channelName,
+            },
+            contentDetails: { duration: "PT2M0S" },
+          },
+        ],
+      });
+    }
+    return HttpResponse.json({
+      items: channelVideos.map((v) => ({
+        id: v.id,
+        snippet: {
+          title: `title-${v.id}`,
+          thumbnails: { default: { url: `thumb-${v.id}` } },
+          publishedAt: "2026-01-01T00:00:00Z",
+          channelId: requestedId.split(",")[0],
+          channelTitle: "unused",
+        },
+        contentDetails: { duration: `PT${v.durationSeconds}S` },
+      })),
+    });
+  });
+}
+
+describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with immediate refresh", () => {
+  it("adding a valid channel populates channels[] with videos", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["cv1", "cv2"]),
+      videosHandler([{ id: "cv1", durationSeconds: 120 }, { id: "cv2", durationSeconds: 90 }]),
+    );
+    const username = newUsername("addchannel");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as any;
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@examplechannel/videos"]);
+    expect(body.channels).toHaveLength(1);
+    expect(body.channels[0].videos.map((v: any) => v.id)).toEqual(["cv1", "cv2"]);
+  });
+
+  it("adding an invalid channel URL 400s before touching the network", async () => {
+    const username = newUsername("badchannel");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://example.com/not-youtube" }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("a channel fetch failure still saves the URL to channel_urls and returns the retry notice", async () => {
+    network.use(channelListHandler("UCexample", "Example Channel", false));
+    const username = newUsername("failchannel");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as any;
+    expect(body.notice).toBe(RETRY_NOTICE);
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@examplechannel/videos"]);
+    expect(body.channels).toEqual([]);
+  });
+
+  it("removing a channel drops it from channel_urls and channels[]", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["cv1"]),
+      videosHandler([{ id: "cv1", durationSeconds: 120 }]),
+    );
+    const username = newUsername("removechannel");
+    await register(username);
+    await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+    });
+    network.use(channelListHandler("UCexample", "Example Channel"), playlistItemsHandler([]), videosHandler([]));
+    const response = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "remove", url: "https://www.youtube.com/@examplechannel/videos" }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as any;
+    expect(body.channel_urls).toEqual([]);
+    expect(body.channels).toEqual([]);
+  });
+
+  it("adding a pinned video whose channel is already subscribed does not appear in pinned_channels", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["cv1"]),
+      videosHandler([{ id: "cv1", durationSeconds: 120 }], {
+        id: "pvTestVid01",
+        channelId: "UCexample",
+        channelName: "Example Channel",
+      }),
+    );
+    const username = newUsername("dedup");
+    await register(username);
+    await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+    });
+    const response = await SELF.fetch("https://mytube.test/api/videos", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://youtu.be/pvTestVid01" }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as any;
+    expect(body.pinned_video_urls).toEqual(["https://youtu.be/pvTestVid01"]);
+    expect(body.pinned_channels).toEqual([]);
+  });
+
+  it("subscribing to a pinned channel's underlying channel removes its pinned URLs and adds the real channel", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel", false),
+      videosHandler([], {
+        id: "pvTestVid01",
+        channelId: "UCexample",
+        channelName: "Example Channel",
+      }),
+    );
+    const username = newUsername("subscribe");
+    await register(username);
+    const pinned = await SELF.fetch("https://mytube.test/api/videos", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ action: "add", url: "https://youtu.be/pvTestVid01" }),
+    });
+    expect((await pinned.json() as any).pinned_channels).toHaveLength(1);
+
+    network.use(
+      channelListHandler("UCexample", "Example Channel", true),
+      playlistItemsHandler(["cv1"]),
+      videosHandler([{ id: "cv1", durationSeconds: 120 }], {
+        id: "pvTestVid01",
+        channelId: "UCexample",
+        channelName: "Example Channel",
+      }),
+    );
+    const subscribed = await SELF.fetch("https://mytube.test/api/channels", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({
+        action: "add",
+        url: "https://www.youtube.com/@examplechannel",
+        remove_pinned_urls: ["https://youtu.be/pvTestVid01"],
+      }),
+    });
+    expect(subscribed.status).toBe(200);
+    const body = (await subscribed.json()) as any;
+    expect(body.pinned_video_urls).toEqual([]);
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@examplechannel/videos"]);
+    expect(body.pinned_channels).toEqual([]);
+    expect(body.channels).toHaveLength(1);
+  });
+
+  it("concurrent mutations to different parts of user state both survive (re-read-before-save)", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["cv1"]),
+      videosHandler([{ id: "cv1", durationSeconds: 120 }], {
+        id: "pvTestVid01",
+        channelId: "UCother",
+        channelName: "Other Channel",
+      }),
+    );
+    const username = newUsername("concurrent");
+    await register(username);
+
+    const [channelResponse, videoResponse] = await Promise.all([
+      SELF.fetch("https://mytube.test/api/channels", {
+        method: "POST",
+        headers: authHeaders(username),
+        body: JSON.stringify({ action: "add", url: "https://www.youtube.com/@examplechannel" }),
+      }),
+      SELF.fetch("https://mytube.test/api/videos", {
+        method: "POST",
+        headers: authHeaders(username),
+        body: JSON.stringify({ action: "add", url: "https://youtu.be/pvTestVid01" }),
+      }),
+    ]);
+    expect(channelResponse.status).toBe(200);
+    expect(videoResponse.status).toBe(200);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    const body = (await login.json()) as any;
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@examplechannel/videos"]);
+    expect(body.pinned_video_urls).toEqual(["https://youtu.be/pvTestVid01"]);
   });
 });
 

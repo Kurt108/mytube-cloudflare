@@ -1,7 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
-import type { AppState, Env, User } from "./types";
+import type { AppState, ChannelData, Env, PinnedChannelData, User } from "./types";
+import { isValidChannelUrl, isValidVideoUrl, normalizeChannelUrl } from "./validators";
+import { fetchChannel, fetchVideo } from "./youtube";
 
 const PBKDF2_ITERATIONS = 100_000; // Cloudflare Workers caps Web Crypto PBKDF2 at 100k, not mytube's old 200k — see README.
+
+const RETRY_NOTICE =
+  "Couldn't fetch that from YouTube right now (it may be temporarily blocked or rate-limited). " +
+  "Try again in a bit, or it'll retry automatically on tonight's refresh.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -148,7 +154,152 @@ export class MytubeStore extends DurableObject<Env> {
     if (!name) return jsonResponse(401, { error: "unauthorized" });
 
     if (pathname === "/api/account") return this.account(name, body);
+    if (pathname === "/api/channels") return this.channels(name, body);
+    if (pathname === "/api/videos") return this.videos(name, body);
     return jsonResponse(404, { error: "not found" });
+  }
+
+  // ponytail: refreshes one user's whole channel/pinned-video set in a single DO call; assumes
+  // a user's channel+pinned-video count fits Workers Free's 50-external-subrequest-per-invocation
+  // cap (today's biggest user is ~45). Split a user's own refresh across multiple DO calls if a
+  // user ever exceeds that.
+  private async refreshUser(name: string): Promise<{ failedChannels: string[]; failedPinned: string[] }> {
+    const state = this.getState();
+    const user = state.users[name];
+    const apiKey = this.env.YOUTUBE_API_KEY ?? "";
+
+    const failedChannels: string[] = [];
+    const channels: ChannelData[] = [];
+    for (const url of user.channel_urls) {
+      try {
+        const channel = await fetchChannel(url, apiKey);
+        const previous = user.channels.find((c) => c.id === channel.id);
+        const prevIds = new Set((previous?.videos ?? []).map((v) => v.id));
+        channel.videos = channel.videos.map((v) => ({ ...v, is_new: !prevIds.has(v.id) }));
+        channels.push(channel);
+      } catch {
+        failedChannels.push(url);
+      }
+    }
+
+    const subscribedIds = new Set(channels.map((c) => c.id));
+    const failedPinned: string[] = [];
+    const groups = new Map<string, PinnedChannelData>();
+    for (const url of user.pinned_video_urls) {
+      let video;
+      try {
+        video = await fetchVideo(url, apiKey);
+      } catch {
+        failedPinned.push(url);
+        continue;
+      }
+      if (subscribedIds.has(video.channel_id)) continue;
+      let group = groups.get(video.channel_id);
+      if (!group) {
+        group = {
+          id: video.channel_id,
+          name: video.channel_name,
+          url: video.channel_url,
+          source_url: url,
+          source_urls: [],
+          videos: [],
+        };
+        groups.set(video.channel_id, group);
+      }
+      group.source_urls.push(url);
+      group.videos.push({
+        id: video.id,
+        title: video.title,
+        url: video.url,
+        thumbnail: video.thumbnail,
+        duration: video.duration,
+        timestamp: video.timestamp,
+        channel_id: video.channel_id,
+        is_new: video.is_new,
+      });
+    }
+
+    const latestState = this.getState();
+    const latestUser = latestState.users[name];
+    if (latestUser) {
+      latestUser.channels = channels;
+      latestUser.pinned_channels = [...groups.values()];
+      latestUser.generated = new Date().toISOString();
+      this.saveState(latestState);
+    }
+    return { failedChannels, failedPinned };
+  }
+
+  private async channels(name: string, body: Record<string, unknown>): Promise<Response> {
+    const action = body.action;
+    const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
+    const url = normalizeChannelUrl(rawUrl);
+    let notice: string | undefined;
+
+    if (action === "add" && url) {
+      if (!isValidChannelUrl(url)) return jsonResponse(400, { error: "invalid channel url" });
+      const state = this.getState();
+      const user = state.users[name];
+      let changed = false;
+      if (!user.channel_urls.includes(url)) {
+        user.channel_urls.push(url);
+        changed = true;
+      }
+      const removePinnedUrls = Array.isArray(body.remove_pinned_urls) ? (body.remove_pinned_urls as string[]) : [];
+      for (const pinnedUrl of removePinnedUrls) {
+        if (user.pinned_video_urls.includes(pinnedUrl)) {
+          user.pinned_video_urls = user.pinned_video_urls.filter((u) => u !== pinnedUrl);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.saveState(state);
+        const { failedChannels } = await this.refreshUser(name);
+        if (failedChannels.includes(url)) notice = RETRY_NOTICE;
+      }
+    } else if (action === "remove" && url) {
+      const state = this.getState();
+      const user = state.users[name];
+      user.channel_urls = user.channel_urls.filter((u) => u !== url);
+      this.saveState(state);
+      await this.refreshUser(name);
+    } else {
+      return jsonResponse(400, { error: "action and url required" });
+    }
+
+    const response = userSlice(this.getState(), name);
+    if (notice) response.notice = notice;
+    return jsonResponse(200, response);
+  }
+
+  private async videos(name: string, body: Record<string, unknown>): Promise<Response> {
+    const action = body.action;
+    const url = typeof body.url === "string" ? body.url.trim() : "";
+    let notice: string | undefined;
+
+    if (action === "add" && url) {
+      if (!isValidVideoUrl(url)) return jsonResponse(400, { error: "invalid video url" });
+      const state = this.getState();
+      const user = state.users[name];
+      if (!user.pinned_video_urls.includes(url)) {
+        user.pinned_video_urls.push(url);
+        this.saveState(state);
+        const { failedPinned } = await this.refreshUser(name);
+        if (failedPinned.includes(url)) notice = RETRY_NOTICE;
+      }
+    } else if (action === "remove" && url) {
+      const state = this.getState();
+      const user = state.users[name];
+      user.pinned_video_urls = user.pinned_video_urls.filter((u) => u !== url);
+      this.saveState(state);
+      await this.refreshUser(name);
+    } else {
+      return jsonResponse(400, { error: "action and url required" });
+    }
+
+    const response = userSlice(this.getState(), name);
+    if (notice) response.notice = notice;
+    return jsonResponse(200, response);
   }
 
   private async login(body: Record<string, unknown>): Promise<Response> {
