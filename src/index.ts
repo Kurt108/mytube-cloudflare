@@ -1,11 +1,93 @@
 import { DurableObject } from "cloudflare:workers";
+import type { AppState, Env, User } from "./types";
 
-interface Env {
-  ASSETS: Fetcher;
-  MYTUBE_STORE: DurableObjectNamespace<MytubeStore>;
-  YOUTUBE_API_KEY?: string;
-  REGISTRATION_PAROLE?: string;
-  MIGRATION_SECRET?: string;
+const PBKDF2_ITERATIONS = 100_000; // Cloudflare Workers caps Web Crypto PBKDF2 at 100k, not mytube's old 200k — see README.
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonResponse(status: number, payload: Record<string, unknown>): Response {
+  return Response.json(payload, { status });
+}
+
+function normalizeState(value: unknown): AppState {
+  if (!isRecord(value) || !isRecord(value.users)) {
+    throw new Error("invalid state format");
+  }
+  const users: Record<string, User> = {};
+  for (const [name, rawUser] of Object.entries(value.users)) {
+    if (!isRecord(rawUser)) throw new Error(`invalid user state for ${name}`);
+    if (typeof rawUser.salt !== "string" || (rawUser.hash !== null && typeof rawUser.hash !== "string")) {
+      throw new Error(`invalid credentials for ${name}`);
+    }
+    users[name] = {
+      salt: rawUser.salt,
+      hash: rawUser.hash as string | null,
+      channel_urls: Array.isArray(rawUser.channel_urls) ? (rawUser.channel_urls as string[]) : [],
+      pinned_video_urls: Array.isArray(rawUser.pinned_video_urls) ? (rawUser.pinned_video_urls as string[]) : [],
+      watched: Array.isArray(rawUser.watched) ? (rawUser.watched as string[]) : [],
+      favorites: Array.isArray(rawUser.favorites) ? (rawUser.favorites as string[]) : [],
+      dismissed: Array.isArray(rawUser.dismissed) ? (rawUser.dismissed as string[]) : [],
+      video_cache: isRecord(rawUser.video_cache) ? (rawUser.video_cache as User["video_cache"]) : {},
+      channels: Array.isArray(rawUser.channels) ? (rawUser.channels as User["channels"]) : [],
+      pinned_channels: Array.isArray(rawUser.pinned_channels) ? (rawUser.pinned_channels as User["pinned_channels"]) : [],
+      generated: typeof rawUser.generated === "string" ? rawUser.generated : null,
+    };
+  }
+  return { users };
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function passwordHash(password: string, salt: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations: PBKDF2_ITERATIONS },
+    key,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+async function hashPassword(password: string): Promise<{ salt: string; hash: string }> {
+  const salt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  return { salt, hash: await passwordHash(password, salt) };
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const leftBytes = new TextEncoder().encode(left);
+  const rightBytes = new TextEncoder().encode(right);
+  let mismatch = leftBytes.length ^ rightBytes.length;
+  const length = Math.max(leftBytes.length, rightBytes.length);
+  for (let index = 0; index < length; index += 1) {
+    mismatch |= (leftBytes[index] ?? 0) ^ (rightBytes[index] ?? 0);
+  }
+  return mismatch === 0;
+}
+
+async function verifyPassword(password: string, salt: string, expected: string): Promise<boolean> {
+  return constantTimeEqual(await passwordHash(password, salt), expected);
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  const parsed: unknown = JSON.parse(text || "{}");
+  if (!isRecord(parsed)) throw new SyntaxError("invalid json");
+  return parsed;
+}
+
+function userSlice(state: AppState, name: string): Record<string, unknown> {
+  const { salt: _salt, hash: _hash, ...rest } = state.users[name];
+  return { username: name, ...rest };
 }
 
 export class MytubeStore extends DurableObject<Env> {
@@ -26,8 +108,92 @@ export class MytubeStore extends DurableObject<Env> {
     ctx.storage.sql.exec("INSERT OR IGNORE INTO app_state (id, value) VALUES (1, ?)", '{"users":{}}');
   }
 
-  async fetch(_request: Request): Promise<Response> {
-    return Response.json({ error: "not found" }, { status: 404 });
+  private getState(): AppState {
+    for (const row of this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM app_state WHERE id = 1")) {
+      return normalizeState(JSON.parse(row.value) as unknown);
+    }
+    throw new Error("application state is missing");
+  }
+
+  private saveState(state: AppState): void {
+    this.ctx.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(state));
+  }
+
+  private async authenticatedUser(request: Request): Promise<string | null> {
+    const name = (request.headers.get("X-Mytube-User") ?? "").toLowerCase();
+    const password = request.headers.get("X-Mytube-Pass");
+    if (!name || !password) return null;
+    const user = this.getState().users[name];
+    if (!user?.hash) return null;
+    return (await verifyPassword(password, user.salt, user.hash)) ? name : null;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (request.method !== "POST") return jsonResponse(404, { error: "not found" });
+
+    let body: Record<string, unknown>;
+    try {
+      body = await readJson(request);
+    } catch {
+      return jsonResponse(400, { error: "invalid json" });
+    }
+
+    if (pathname === "/api/login") return this.login(body);
+    if (pathname === "/api/register") return this.register(body);
+    if (pathname === "/api/check-username") return this.checkUsername(body);
+
+    const name = await this.authenticatedUser(request);
+    if (!name) return jsonResponse(401, { error: "unauthorized" });
+    return jsonResponse(404, { error: "not found" });
+  }
+
+  private async login(body: Record<string, unknown>): Promise<Response> {
+    const name = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!name || !password) return jsonResponse(400, { error: "username and password required" });
+    const state = this.getState();
+    const user = state.users[name];
+    if (!user?.hash) return jsonResponse(401, { error: "unknown user" });
+    if (!(await verifyPassword(password, user.salt, user.hash))) {
+      return jsonResponse(401, { error: "wrong password" });
+    }
+    return jsonResponse(200, userSlice(state, name));
+  }
+
+  private async register(body: Record<string, unknown>): Promise<Response> {
+    if (!this.env.REGISTRATION_PAROLE) return jsonResponse(503, { error: "registration is not configured" });
+    if (body.parole !== this.env.REGISTRATION_PAROLE) return jsonResponse(403, { error: "wrong parole" });
+    const name = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const confirmPassword = typeof body.confirmPassword === "string" ? body.confirmPassword : "";
+    if (!name || !password) return jsonResponse(400, { error: "username and password required" });
+    if (password !== confirmPassword) return jsonResponse(400, { error: "passwords do not match" });
+    const state = this.getState();
+    if (state.users[name]) return jsonResponse(409, { error: "username taken" });
+    const credentials = await hashPassword(password);
+    const latestState = this.getState();
+    if (latestState.users[name]) return jsonResponse(409, { error: "username taken" });
+    latestState.users[name] = {
+      ...credentials,
+      channel_urls: [],
+      pinned_video_urls: [],
+      watched: [],
+      favorites: [],
+      dismissed: [],
+      video_cache: {},
+      channels: [],
+      pinned_channels: [],
+      generated: null,
+    };
+    this.saveState(latestState);
+    return jsonResponse(200, userSlice(latestState, name));
+  }
+
+  private async checkUsername(body: Record<string, unknown>): Promise<Response> {
+    const name = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+    const taken = name in this.getState().users;
+    return jsonResponse(200, { taken });
   }
 }
 
