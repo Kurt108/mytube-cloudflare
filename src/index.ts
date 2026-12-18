@@ -188,6 +188,7 @@ export class MytubeStore extends DurableObject<Env> {
     if (pathname === "/api/account") return this.account(name, body);
     if (pathname === "/api/channels") return this.channels(name, body);
     if (pathname === "/api/videos") return this.videos(name, body);
+    if (pathname === "/api/share") return this.share(name, body);
     if (pathname === "/api/watched") return this.toggleVideoSet(name, "watched", body);
     if (pathname === "/api/favorite") return this.toggleVideoSet(name, "favorites", body);
     if (pathname === "/api/dismissed") return this.toggleVideoSet(name, "dismissed", body);
@@ -491,6 +492,64 @@ export class MytubeStore extends DurableObject<Env> {
     }
 
     const response = userSlice(this.getState(), name);
+    if (notice) response.notice = notice;
+    return jsonResponse(200, response);
+  }
+
+  private async share(name: string, body: Record<string, unknown>): Promise<Response> {
+    const recipientName = typeof body.recipient === "string" ? body.recipient.trim().toLowerCase() : "";
+    const type = body.type;
+    const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
+    if (!recipientName || !rawUrl || (type !== "video" && type !== "channel")) {
+      return jsonResponse(400, { error: "recipient, type, and url required" });
+    }
+    if (recipientName === name) return jsonResponse(400, { error: "you cannot share with yourself" });
+
+    const state = this.getState();
+    const recipient = state.users[recipientName];
+    if (!recipient?.hash) return jsonResponse(404, { error: "MyTube user not found" });
+
+    let shouldRefresh = false;
+    let refreshUrl = "";
+    if (type === "video") {
+      const xPostUrl = normalizeXPostUrl(rawUrl);
+      if (xPostUrl) {
+        if (!recipient.x_post_urls.includes(xPostUrl)) {
+          recipient.x_post_urls.push(xPostUrl);
+          this.saveState(state);
+        }
+      } else if (isValidVideoUrl(rawUrl)) {
+        if (!recipient.pinned_video_urls.includes(rawUrl)) {
+          recipient.pinned_video_urls.push(rawUrl);
+          refreshUrl = rawUrl;
+          shouldRefresh = true;
+          this.saveState(state);
+        }
+      } else {
+        return jsonResponse(400, { error: "invalid video url" });
+      }
+    } else {
+      const url = normalizeChannelUrl(rawUrl);
+      if (!isValidChannelUrl(url)) return jsonResponse(400, { error: "invalid channel url" });
+      if (!recipient.channel_urls.includes(url)) {
+        recipient.channel_urls.push(url);
+        refreshUrl = url;
+        shouldRefresh = true;
+        this.saveState(state);
+      }
+    }
+
+    let notice: string | undefined;
+    if (shouldRefresh) {
+      if (type === "video") {
+        const { failedPinned } = await this.refreshUser(recipientName);
+        if (failedPinned.includes(refreshUrl)) notice = RETRY_NOTICE;
+      } else {
+        const { failedChannels } = await this.refreshUser(recipientName);
+        if (failedChannels.includes(refreshUrl)) notice = RETRY_NOTICE;
+      }
+    }
+    const response: Record<string, unknown> = { shared: true, recipient: recipientName };
     if (notice) response.notice = notice;
     return jsonResponse(200, response);
   }

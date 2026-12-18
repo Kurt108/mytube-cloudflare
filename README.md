@@ -8,6 +8,8 @@ The YouTube Data API doesn't label videos as Shorts. The app approximates Shorts
 
 You can add a public X post URL from **Videos → +**. Its official X embed appears on Home and can be marked watched, favorited, or dismissed without leaving the app. X controls the embedded player; private, deleted, age-restricted, or non-embeddable posts may show a fallback link instead. Adding X posts does not require an X API key or sign-in.
 
+Share a video or channel with another MyTube user from its **Share** action by entering their username. Shared videos are added to the recipient's Home like manually added videos; shared channels are added to their subscriptions.
+
 ## Local development
 
 Requirements: Node.js 22.12 or newer and an authenticated Cloudflare account for deployment.
@@ -97,6 +99,7 @@ Import endpoints require the secret and become permanently unavailable after `/c
 | `POST /api/reset-password` | New. Resets a user's password given the registration parole, mirroring kauftracker's reset flow. |
 | `POST /api/account` | `delete` / `change_password`, authenticated via `X-Mytube-User` / `X-Mytube-Pass` headers, same as before. |
 | `POST /api/channels`, `/api/videos` | `add` / `remove`, same request/response shape as before, minus the `data_file` field — `channels`/`pinned_channels` now come back inline on every response. |
+| `POST /api/share` | Authenticated. Takes `recipient`, `type` (`video` or `channel`), and `url`; adds a shared video or channel subscription to another MyTube user's account. |
 | `POST /api/watched`, `/api/favorite`, `/api/dismissed` | Unchanged. |
 | `POST /api/search` | Now backed by the YouTube Data API v3 (`search.list` + `videos.list`) instead of `yt-dlp`, which can't run inside a Worker. |
 

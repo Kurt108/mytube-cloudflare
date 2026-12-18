@@ -42,6 +42,7 @@
   main { flex: 1; padding: 24px; max-width: 1400px; }
   .channel h2 { font-size: 18px; margin: 0 0 12px; }
   .channel { margin-bottom: 40px; }
+  details.video-list > summary { cursor: pointer; font-size: 18px; margin-bottom: 12px; }
   .channel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .channel-heading h2 { margin: 0; }
   .shorts-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; }
@@ -381,12 +382,35 @@ function channelHeading(ch) {
   shortsButton.setAttribute("aria-pressed", String(enabled));
   shortsButton.onclick = () => setDisplayShorts(ch.id, !enabled);
   heading.appendChild(shortsButton);
+
+  const shareButton = document.createElement("button");
+  shareButton.type = "button";
+  shareButton.className = "shorts-toggle";
+  shareButton.textContent = "Share channel";
+  shareButton.onclick = () => shareWithUser("channel", ch.url);
+  heading.appendChild(shareButton);
   return heading;
 }
 
 function isWatched(videoId) { return state.watched.includes(videoId); }
 function isFavorite(videoId) { return state.favorites.includes(videoId); }
 function isDismissed(videoId) { return state.dismissed.includes(videoId); }
+
+async function shareWithUser(type, url) {
+  const recipient = prompt("Share with MyTube username:");
+  if (!recipient) return;
+  const res = await apiFetch("/api/share", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ recipient: recipient.trim(), type, url }),
+  });
+  const body = await res.json();
+  if (!res.ok) {
+    alert(body.error || "Couldn't share.");
+    return;
+  }
+  alert(body.notice ? `Shared with ${body.recipient}. ${body.notice}` : `Shared with ${body.recipient}.`);
+}
 
 async function toggle(bucket, videoId, on, video) {
   const res = await apiFetch(`/api/${bucket}`, {
@@ -592,6 +616,8 @@ function videoCard(v) {
       <button class="watch-btn ${watched ? "on" : ""}">${watched ? "Watched" : "Mark watched"}</button>
       <button class="fav-btn ${fav ? "on" : ""}">${fav ? "★ Favorite" : "☆ Favorite"}</button>
       <button class="dismiss-btn ${dismissed ? "on" : ""}">${dismissed ? "Dismissed" : "Dismiss"}</button>
+      <button class="share-video-btn">Share video</button>
+      ${v.provider === "x" ? "" : `<button class="share-channel-btn">Share channel</button>`}
       ${v.provider === "x" ? "" : `<button class="channel-subscribe-btn" ${subscribed ? "disabled" : ""}>${subscribed ? "Channel subscribed" : "Subscribe to this channel"}</button>`}
     </div>`;
   const thumbWrap = el.querySelector(".thumb-wrap");
@@ -609,6 +635,11 @@ function videoCard(v) {
   el.querySelector(".watch-btn").onclick = () => toggle("watched", v.id, !watched);
   el.querySelector(".fav-btn").onclick = () => toggle("favorite", v.id, !fav, v);
   el.querySelector(".dismiss-btn").onclick = () => toggle("dismissed", v.id, !dismissed);
+  el.querySelector(".share-video-btn").onclick = () => shareWithUser("video", v.url);
+  if (v.provider !== "x") {
+    el.querySelector(".share-channel-btn").onclick = () =>
+      shareWithUser("channel", `https://www.youtube.com/channel/${v.channel_id}`);
+  }
   if (v.provider !== "x" && !subscribed) {
     el.querySelector(".channel-subscribe-btn").onclick = () => subscribeToVideoChannel(v);
   }
@@ -643,28 +674,8 @@ function renderSidebar() {
 
   const videoNote = document.createElement("div");
   videoNote.className = "info-note";
-  videoNote.textContent = "Added videos appear at the top of Home immediately.";
+  videoNote.textContent = "Add YouTube videos or videos from public X posts. They appear at the top of Home.";
   nav.appendChild(videoNote);
-
-  for (const ch of pinnedChannels().filter(ch => !isChannelSubscribed(ch.id))) {
-    const row = document.createElement("div");
-    row.className = "section-label-row";
-    const b = document.createElement("button");
-    b.textContent = ch.name;
-    b.style.width = "auto";
-    b.className = currentView === "pinned:" + ch.id ? "active" : "";
-    b.onclick = () => { currentView = "pinned:" + ch.id; render(); closeSidebar(); };
-    row.appendChild(b);
-    const subWrap = document.createElement("div");
-    subWrap.className = "video-actions";
-    const subBtn = document.createElement("button");
-    subBtn.textContent = "Subscribe";
-    subBtn.title = "Subscribe to channel";
-    subBtn.onclick = () => subscribeChannel(ch);
-    subWrap.appendChild(subBtn);
-    row.appendChild(subWrap);
-    nav.appendChild(row);
-  }
 
   const labelRow = document.createElement("div");
   labelRow.className = "section-label-row";
@@ -731,9 +742,12 @@ function renderHome(filterChannelId) {
     main.appendChild(toolbar);
   }
   if (recentAddedVideos.length > 0) {
-    const section = document.createElement("section");
-    section.className = "channel";
-    section.innerHTML = "<h2>Added videos</h2>";
+    const section = document.createElement("details");
+    section.className = "channel video-list";
+    section.open = true;
+    const heading = document.createElement("summary");
+    heading.textContent = "Added videos";
+    section.appendChild(heading);
     const grid = document.createElement("div");
     grid.className = "grid";
     recentAddedVideos.forEach(video => grid.appendChild(videoCard(video)));
@@ -744,9 +758,12 @@ function renderHome(filterChannelId) {
     .slice().reverse().map(xPostVideo).filter(Boolean)
     .filter(video => !isWatched(video.id) && !isFavorite(video.id) && !isDismissed(video.id));
   if (addedXVideos.length > 0) {
-    const section = document.createElement("section");
-    section.className = "channel";
-    section.innerHTML = "<h2>Added X videos</h2>";
+    const section = document.createElement("details");
+    section.className = "channel video-list";
+    section.open = true;
+    const heading = document.createElement("summary");
+    heading.textContent = "Added X videos";
+    section.appendChild(heading);
     const grid = document.createElement("div");
     grid.className = "grid";
     addedXVideos.forEach(video => grid.appendChild(videoCard(video)));
@@ -817,7 +834,7 @@ function renderFlatList(videoIds, emptyMsg) {
   }
   for (const ch of state.channels) for (const v of ch.videos) byId[v.id] = v;
   for (const ch of (state.pinned_channels || [])) for (const v of ch.videos) byId[v.id] = v;
-  const videos = videoIds.map(id => byId[id]).filter(Boolean);
+  const videos = videoIds.slice().reverse().map(id => byId[id]).filter(Boolean);
   if (videos.length === 0) {
     main.innerHTML = `<div class="empty">${emptyMsg}</div>`;
     return;

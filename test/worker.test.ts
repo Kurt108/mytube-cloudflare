@@ -638,6 +638,121 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
   });
 });
 
+describe("MytubeStore Worker — /api/share", () => {
+  it("adds a shared YouTube video to the recipient's manual videos", async () => {
+    network.use(videosHandler([], {
+      id: "sharedVideo01",
+      channelId: "UCexample",
+      channelName: "Example Channel",
+    }));
+    const sender = newUsername("sender");
+    const recipient = newUsername("recipient");
+    await register(sender);
+    await register(recipient);
+
+    const response = await SELF.fetch("https://mytube.test/api/share", {
+      method: "POST",
+      headers: authHeaders(sender),
+      body: JSON.stringify({ recipient, type: "video", url: "https://youtu.be/sharedVideo01" }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ shared: true, recipient });
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: recipient, password: "test-password" }),
+    });
+    const body = (await login.json()) as any;
+    expect(body.pinned_video_urls).toEqual(["https://youtu.be/sharedVideo01"]);
+    expect(body.pinned_channels[0].videos.map((video: any) => video.id)).toEqual(["sharedVideo01"]);
+  });
+
+  it("adds a shared X video to the recipient's home videos", async () => {
+    const sender = newUsername("senderx");
+    const recipient = newUsername("recipientx");
+    await register(sender);
+    await register(recipient);
+
+    const response = await SELF.fetch("https://mytube.test/api/share", {
+      method: "POST",
+      headers: authHeaders(sender),
+      body: JSON.stringify({
+        recipient,
+        type: "video",
+        url: "https://twitter.com/example/status/123456789",
+      }),
+    });
+    expect(response.status).toBe(200);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: recipient, password: "test-password" }),
+    });
+    expect((await login.json() as any).x_post_urls).toEqual(["https://x.com/example/status/123456789"]);
+  });
+
+  it("adds a shared channel to the recipient's subscriptions", async () => {
+    network.use(
+      channelListHandler("UCshared", "Shared Channel"),
+      playlistItemsHandler(["sharedVideo01"]),
+      videosHandler([{ id: "sharedVideo01", durationSeconds: 240 }]),
+    );
+    const sender = newUsername("senderchannel");
+    const recipient = newUsername("recipientchannel");
+    await register(sender);
+    await register(recipient);
+
+    const response = await SELF.fetch("https://mytube.test/api/share", {
+      method: "POST",
+      headers: authHeaders(sender),
+      body: JSON.stringify({
+        recipient,
+        type: "channel",
+        url: "https://www.youtube.com/@sharedchannel",
+      }),
+    });
+    expect(response.status).toBe(200);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: recipient, password: "test-password" }),
+    });
+    const body = (await login.json()) as any;
+    expect(body.channel_urls).toEqual(["https://www.youtube.com/@sharedchannel/videos"]);
+    expect(body.channels.map((channel: any) => channel.id)).toEqual(["UCshared"]);
+  });
+
+  it("rejects sharing to missing users and sharing with yourself", async () => {
+    const sender = newUsername("shareerrors");
+    await register(sender);
+
+    const missingUser = await SELF.fetch("https://mytube.test/api/share", {
+      method: "POST",
+      headers: authHeaders(sender),
+      body: JSON.stringify({
+        recipient: newUsername("unknown"),
+        type: "video",
+        url: "https://x.com/example/status/123456789",
+      }),
+    });
+    expect(missingUser.status).toBe(404);
+
+    const selfShare = await SELF.fetch("https://mytube.test/api/share", {
+      method: "POST",
+      headers: authHeaders(sender),
+      body: JSON.stringify({
+        recipient: sender,
+        type: "video",
+        url: "https://x.com/example/status/123456789",
+      }),
+    });
+    expect(selfShare.status).toBe(400);
+  });
+});
+
 describe("MytubeStore Worker — Task 7: /api/watched, /api/favorite, /api/dismissed", () => {
   it("marking watched twice is a no-op", async () => {
     const username = newUsername("watchtwice");
