@@ -77,7 +77,9 @@
   .pw-wrap input { width: 100%; padding-right: 32px; }
   .pw-wrap .pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--muted); cursor: pointer; padding: 4px; display: flex; }
   .gate-error { color: #f66; font-size: 13px; min-height: 16px; }
+  .gate-success { color: #4caf50; font-size: 13px; min-height: 16px; text-align: center; }
   #gate .gate-link { color: var(--accent); font-size: 13px; text-align: center; text-decoration: none; cursor: pointer; }
+  #gate .gate-links { display: flex; justify-content: center; gap: 12px; }
 
   @media (max-width: 700px) {
     header { flex-wrap: wrap; padding: 10px 12px; }
@@ -103,26 +105,29 @@
     <input type="password" id="gatePassword" placeholder="Password" autocomplete="current-password">
     <button type="submit">Enter</button>
     <div class="gate-error" id="gateError"></div>
-    <a href="#" class="gate-link" id="toParoleStep">Register</a>
-  </form>
-  <form id="paroleForm" style="display:none">
-    <div class="pw-wrap">
-      <input type="password" id="paroleInput" placeholder="Parole" autocomplete="off">
-      <button type="button" class="pw-toggle" id="paroleToggle" title="Show parole">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-      </button>
+    <div class="gate-success" id="gateSuccess"></div>
+    <div class="gate-links">
+      <a href="#" class="gate-link" id="toRegister">Register</a>
+      <a href="#" class="gate-link" id="toReset">Reset</a>
     </div>
-    <button type="submit">Continue</button>
-    <div class="gate-error" id="paroleError"></div>
-    <a href="#" class="gate-link" id="backToLoginFromParole">Back to login</a>
   </form>
   <form id="registerForm" style="display:none">
     <input type="text" id="registerUsername" placeholder="Username" autocomplete="username">
     <input type="password" id="registerPassword" placeholder="Password" autocomplete="new-password">
     <input type="password" id="registerPassword2" placeholder="Repeat password" autocomplete="new-password">
+    <input type="password" id="registerParole" placeholder="Parole" autocomplete="off">
     <button type="submit" disabled>Create account</button>
     <div class="gate-error" id="registerError"></div>
     <a href="#" class="gate-link" id="backToLoginFromRegister">Back to login</a>
+  </form>
+  <form id="resetForm" style="display:none">
+    <input type="text" id="resetUsername" placeholder="Username" autocomplete="username">
+    <input type="password" id="resetPassword" placeholder="New password" autocomplete="new-password">
+    <input type="password" id="resetPassword2" placeholder="Repeat new password" autocomplete="new-password">
+    <input type="password" id="resetParole" placeholder="Parole" autocomplete="off">
+    <button type="submit">Change password</button>
+    <div class="gate-error" id="resetError"></div>
+    <a href="#" class="gate-link" id="backToLoginFromReset">Back to login</a>
   </form>
 </div>
 
@@ -149,8 +154,7 @@
 <footer id="footer"></footer>
 
 <script>
-let data = null;   // this user's data file: { generated, channels: [{id,name,url,videos:[...]}] }
-let state = null;  // user slice from /api/login or a mutating endpoint: { username, data_file, channel_urls, watched, favorites, dismissed }
+let state = null;  // user slice from /api/login or a mutating endpoint: { username, channel_urls, channels, pinned_channels, watched, favorites, dismissed, generated }
 let currentView = "home"; // home | watched | favorites | dismissed | settings | channel:<id>
 
 function apiFetch(path, opts = {}) {
@@ -164,26 +168,12 @@ function apiFetch(path, opts = {}) {
   });
 }
 
-const DATA_AUTH = "Basic " + btoa("mytube:mytube-data-9f3c1a");
-
-async function fetchData() {
-  if (!state.data_file) return { generated: null, channels: [] };
-  const res = await fetch(`data/${state.data_file}.json`, { headers: { "Authorization": DATA_AUTH }, cache: "no-store" });
-  if (!res.ok) return { generated: null, channels: [] };
-  return res.json();
-}
-
-async function loadAll() {
-  data = await fetchData();
-  render();
-}
-
 function visibleChannels() {
-  return data.channels.slice().sort((a, b) => a.name.localeCompare(b.name));
+  return state.channels.slice().sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function pinnedChannels() {
-  return (data.pinned_channels || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  return (state.pinned_channels || []).slice().sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function isWatched(videoId) { return state.watched.includes(videoId); }
@@ -256,7 +246,6 @@ async function addChannel() {
   });
   state = await res.json();
   if (state.notice) alert(state.notice);
-  data = await fetchData();
   render();
 }
 
@@ -268,7 +257,6 @@ async function removeChannel(sourceUrl) {
     body: JSON.stringify({ action: "remove", url: sourceUrl }),
   });
   state = await res.json();
-  data = await fetchData();
   render();
 }
 
@@ -282,7 +270,6 @@ async function addVideo() {
   });
   state = await res.json();
   if (state.notice) alert(state.notice);
-  data = await fetchData();
   render();
 }
 
@@ -294,7 +281,6 @@ async function removeVideo(url) {
     body: JSON.stringify({ action: "remove", url }),
   });
   state = await res.json();
-  data = await fetchData();
   render();
 }
 
@@ -305,7 +291,6 @@ async function subscribeChannel(ch) {
     body: JSON.stringify({ action: "add", url: ch.url, remove_pinned_urls: ch.source_urls || [] }),
   });
   state = await res.json();
-  data = await fetchData();
   if (currentView === "pinned:" + ch.id) currentView = "home";
   render();
 }
@@ -502,8 +487,8 @@ function renderPinned(channelId) {
 function renderFlatList(videoIds, emptyMsg) {
   const main = document.getElementById("main");
   const byId = { ...state.video_cache };
-  for (const ch of data.channels) for (const v of ch.videos) byId[v.id] = v;
-  for (const ch of (data.pinned_channels || [])) for (const v of ch.videos) byId[v.id] = v;
+  for (const ch of state.channels) for (const v of ch.videos) byId[v.id] = v;
+  for (const ch of (state.pinned_channels || [])) for (const v of ch.videos) byId[v.id] = v;
   const videos = videoIds.map(id => byId[id]).filter(Boolean);
   if (videos.length === 0) {
     main.innerHTML = `<div class="empty">${emptyMsg}</div>`;
@@ -539,7 +524,7 @@ function renderSettings() {
   const main = document.getElementById("main");
   const table = document.createElement("table");
   table.className = "settings-table";
-  const rows = data.channels.map(ch =>
+  const rows = state.channels.map(ch =>
     `<tr><td>${ch.name}</td><td class="check"><button class="del-channel" data-source="${ch.source_url}">Delete</button></td></tr>`
   ).join("");
   table.innerHTML = "<tr><th>Your channels</th><th></th></tr>" + rows;
@@ -623,8 +608,8 @@ function render() {
   else if (currentView.startsWith("channel:")) renderHome(currentView.slice("channel:".length));
   else if (currentView.startsWith("pinned:")) renderPinned(currentView.slice("pinned:".length));
 
-  document.getElementById("footer").textContent = data.generated
-    ? `generated ${data.generated} · new videos load automatically every night`
+  document.getElementById("footer").textContent = state.generated
+    ? `generated ${state.generated} · new videos load automatically every night`
     : "No channels yet — add one from the sidebar.";
 }
 
@@ -649,8 +634,6 @@ document.getElementById("themeBtn").onclick = () => {
 };
 setTheme(localStorage.getItem("mytube.theme") || "dark");
 
-const REGISTRATION_PAROLE = "setec-astronomy";
-
 async function login(username, password) {
   const res = await fetch("/api/login", {
     method: "POST",
@@ -665,13 +648,13 @@ function showApp(userState, password) {
   localStorage.setItem("mytube.user", userState.username);
   localStorage.setItem("mytube.pass", password);
   document.getElementById("gate").style.display = "none";
-  loadAll();
+  render();
 }
 
 function showGateStep(step) {
   document.getElementById("gateForm").style.display = step === "login" ? "flex" : "none";
-  document.getElementById("paroleForm").style.display = step === "parole" ? "flex" : "none";
   document.getElementById("registerForm").style.display = step === "register" ? "flex" : "none";
+  document.getElementById("resetForm").style.display = step === "reset" ? "flex" : "none";
 }
 
 document.getElementById("gateForm").onsubmit = async (e) => {
@@ -687,26 +670,50 @@ document.getElementById("gateForm").onsubmit = async (e) => {
   showApp(userState, password);
 };
 
-document.getElementById("toParoleStep").onclick = (e) => { e.preventDefault(); showGateStep("parole"); };
-document.getElementById("paroleToggle").onclick = () => {
-  const input = document.getElementById("paroleInput");
-  input.type = input.type === "password" ? "text" : "password";
-};
-document.getElementById("backToLoginFromParole").onclick = (e) => { e.preventDefault(); showGateStep("login"); };
+document.getElementById("toRegister").onclick = (e) => { e.preventDefault(); resetRegisterForm(); showGateStep("register"); };
 document.getElementById("backToLoginFromRegister").onclick = (e) => { e.preventDefault(); resetRegisterForm(); showGateStep("login"); };
 
-document.getElementById("paroleForm").onsubmit = (e) => {
+document.getElementById("toReset").onclick = (e) => {
   e.preventDefault();
-  const input = document.getElementById("paroleInput");
-  if (input.value === REGISTRATION_PAROLE) {
-    document.getElementById("paroleError").textContent = "";
-    input.value = "";
-    resetRegisterForm();
-    showGateStep("register");
-  } else {
-    document.getElementById("paroleError").textContent = "Wrong parole.";
-    input.value = "";
+  document.getElementById("resetUsername").value = document.getElementById("gateUsername").value.trim();
+  document.getElementById("resetError").textContent = "";
+  showGateStep("reset");
+};
+document.getElementById("backToLoginFromReset").onclick = (e) => { e.preventDefault(); showGateStep("login"); };
+
+document.getElementById("resetForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("resetUsername").value.trim();
+  const password = document.getElementById("resetPassword").value;
+  const password2 = document.getElementById("resetPassword2").value;
+  const parole = document.getElementById("resetParole").value;
+  const errorEl = document.getElementById("resetError");
+  if (!username || !password) {
+    errorEl.textContent = "Username and password required.";
+    return;
   }
+  if (password !== password2) {
+    errorEl.textContent = "Passwords don't match.";
+    return;
+  }
+  const res = await fetch("/api/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password, confirmPassword: password2, parole }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    errorEl.textContent = err.error === "wrong parole" ? "Wrong parole."
+      : err.error === "user not found" ? "Unknown username."
+      : "Password reset failed.";
+    return;
+  }
+  document.getElementById("resetForm").reset();
+  showGateStep("login");
+  document.getElementById("gateUsername").value = username;
+  document.getElementById("gatePassword").value = "";
+  document.getElementById("gateError").textContent = "";
+  document.getElementById("gateSuccess").textContent = "Password updated. Log in with your new password.";
 };
 
 let usernameAvailable = null; // null = unknown/unchecked, true/false once checked
@@ -754,6 +761,7 @@ document.getElementById("registerForm").onsubmit = async (e) => {
   const username = document.getElementById("registerUsername").value.trim().toLowerCase();
   const password = document.getElementById("registerPassword").value;
   const password2 = document.getElementById("registerPassword2").value;
+  const parole = document.getElementById("registerParole").value;
   const errorEl = document.getElementById("registerError");
   if (!username || !password) {
     errorEl.textContent = "Username and password required.";
@@ -766,11 +774,13 @@ document.getElementById("registerForm").onsubmit = async (e) => {
   const res = await fetch("/api/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ parole: REGISTRATION_PAROLE, username, password }),
+    body: JSON.stringify({ username, password, confirmPassword: password2, parole }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    errorEl.textContent = err.error === "username taken" ? "Username already taken." : "Registration failed.";
+    errorEl.textContent = err.error === "username taken" ? "Username already taken."
+      : err.error === "wrong parole" ? "Wrong parole."
+      : "Registration failed.";
     return;
   }
   showApp(await res.json(), password);
