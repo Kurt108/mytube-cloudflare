@@ -573,4 +573,63 @@ describe("MytubeStore Worker — Task 7: /api/watched, /api/favorite, /api/dismi
   });
 });
 
+describe("MytubeStore Worker — Task 8: /api/search", () => {
+  it("returns videos with duration populated", async () => {
+    network.use(
+      http.get("https://www.googleapis.com/youtube/v3/search", () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: { videoId: "sv1" },
+              snippet: {
+                title: "search result",
+                thumbnails: { default: { url: "thumb-sv1" } },
+                publishedAt: "2026-01-01T00:00:00Z",
+                channelId: "UCsearch",
+              },
+            },
+          ],
+        })),
+      http.get("https://www.googleapis.com/youtube/v3/videos", () =>
+        HttpResponse.json({ items: [{ id: "sv1", contentDetails: { duration: "PT1M30S" } }] })),
+    );
+    const username = newUsername("search");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/search", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ query: "some query" }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as any;
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].duration).toBe(90);
+  });
+
+  it("empty query 400s", async () => {
+    const username = newUsername("emptysearch");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/search", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ query: "  " }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("a YouTube API error during search 502s, not a 500/unhandled throw", async () => {
+    network.use(
+      http.get("https://www.googleapis.com/youtube/v3/search", () => HttpResponse.json({}, { status: 500 })),
+    );
+    const username = newUsername("failsearch");
+    await register(username);
+    const response = await SELF.fetch("https://mytube.test/api/search", {
+      method: "POST",
+      headers: authHeaders(username),
+      body: JSON.stringify({ query: "anything" }),
+    });
+    expect(response.status).toBe(502);
+  });
+});
+
 export { authHeaders, newUsername, register };

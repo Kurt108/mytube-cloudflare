@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { AppState, ChannelData, Env, PinnedChannelData, User } from "./types";
 import { isValidChannelUrl, isValidVideoUrl, normalizeChannelUrl } from "./validators";
-import { fetchChannel, fetchVideo } from "./youtube";
+import { fetchChannel, fetchVideo, searchVideos } from "./youtube";
 
 const PBKDF2_ITERATIONS = 100_000; // Cloudflare Workers caps Web Crypto PBKDF2 at 100k, not mytube's old 200k — see README.
 
@@ -159,7 +159,19 @@ export class MytubeStore extends DurableObject<Env> {
     if (pathname === "/api/watched") return this.toggleVideoSet(name, "watched", body);
     if (pathname === "/api/favorite") return this.toggleVideoSet(name, "favorites", body);
     if (pathname === "/api/dismissed") return this.toggleVideoSet(name, "dismissed", body);
+    if (pathname === "/api/search") return this.search(body);
     return jsonResponse(404, { error: "not found" });
+  }
+
+  private async search(body: Record<string, unknown>): Promise<Response> {
+    const query = typeof body.query === "string" ? body.query.trim() : "";
+    if (!query) return jsonResponse(400, { error: "query required" });
+    try {
+      const videos = await searchVideos(query, this.env.YOUTUBE_API_KEY ?? "");
+      return jsonResponse(200, { videos });
+    } catch {
+      return jsonResponse(502, { error: "search failed" });
+    }
   }
 
   private async toggleVideoSet(
