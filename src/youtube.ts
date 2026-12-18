@@ -3,7 +3,7 @@ import type { ChannelData, VideoEntry } from "./types";
 
 const API_BASE = "https://www.googleapis.com/youtube/v3";
 const SHORT_MAX_SECONDS = 180;
-const FETCH_LIMIT = 50;
+const FETCH_LIMIT = 12;
 
 export class YouTubeAPIError extends Error {}
 

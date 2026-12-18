@@ -2,7 +2,7 @@
 
 The app runs as a Cloudflare Worker and serves the existing `public/` UI. A single SQLite-backed Durable Object stores all user state — channel subscriptions, pinned videos, watched/favorite/dismissed history, and the cached video listings themselves. A Cloudflare Cron Trigger replaces the old nightly VPS cron job, calling the YouTube Data API v3 directly from the Worker instead of shelling out to `yt-dlp`. No R2, paid database, or external storage service is used.
 
-Shorts are hidden by default. Each subscribed channel has a **Display shorts** toggle, and its preference is saved with the user's account. Home initially shows 12 unwatched videos per channel; **Load 12 more** fetches and reveals the next batch from each channel's uploads.
+Shorts are hidden by default. Each subscribed channel has a **Display shorts** toggle, and its preference is saved with the user's account. Home initially loads up to 12 uploads per channel. Nightly refresh fetches additional upload pages only when needed to fill a channel's 12 regular-video slots; otherwise, more uploads are fetched only when **Load 12 more** is clicked.
 
 The YouTube Data API doesn't label videos as Shorts. The app approximates Shorts by duration (up to three minutes), so some regular short videos may also appear when **Display shorts** is enabled.
 

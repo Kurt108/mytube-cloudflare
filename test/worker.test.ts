@@ -963,6 +963,54 @@ describe("MytubeStore Worker — Task 8: /api/search", () => {
 });
 
 describe("MytubeStore Worker — Task 9: Cron Trigger + per-user scheduled refresh", () => {
+  it("nightly refresh fills a channel with fewer than 12 videos from the next uploads page", async () => {
+    const shorts = Array.from({ length: 12 }, (_, index) => ({
+      id: `short${index}`,
+      durationSeconds: 30,
+    }));
+    const longs = Array.from({ length: 12 }, (_, index) => ({
+      id: `long${index}`,
+      durationSeconds: 240,
+    }));
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      http.get("https://www.googleapis.com/youtube/v3/playlistItems", ({ request }) => {
+        const pageToken = new URL(request.url).searchParams.get("pageToken");
+        return HttpResponse.json({
+          items: (pageToken ? longs : shorts).map((video) => ({
+            contentDetails: { videoId: video.id },
+          })),
+          ...(!pageToken ? { nextPageToken: "second-page" } : {}),
+        });
+      }),
+      videosHandler([...shorts, ...longs]),
+    );
+    const username = newUsername("cronbackfill");
+    await register(username);
+
+    const stub = env.MYTUBE_STORE.get(env.MYTUBE_STORE.idFromName("mytube-global"));
+    await runInDurableObject(stub, (_instance, state) => {
+      const row = [...state.storage.sql.exec<{ value: string }>("SELECT value FROM app_state WHERE id = 1")][0];
+      const appState = JSON.parse(row.value);
+      appState.users[username.toLowerCase()].channel_urls = ["https://www.youtube.com/@examplechannel/videos"];
+      state.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(appState));
+    });
+
+    const ctx = createExecutionContext();
+    await worker.scheduled(createScheduledController(), env, ctx);
+    await waitOnExecutionContext(ctx);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    const body = await login.json() as any;
+    expect(body.channels[0].videos).toHaveLength(12);
+    expect(body.channels[0].videos[0].id).toBe("long0");
+    expect(body.channels[0].next_page_token).toBeNull();
+  });
+
   it("scheduled() refreshes every user's channels and sets generated", async () => {
     network.use(
       channelListHandler("UCexample", "Example Channel"),

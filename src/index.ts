@@ -274,7 +274,10 @@ export class MytubeStore extends DurableObject<Env> {
   // user ever exceeds that.
   // Public (not `private`) so scheduled() on the default export can call it over the DO's RPC
   // interface via the stub — this is never reachable over HTTP, since no fetch() route exposes it.
-  async refreshUser(name: string): Promise<{ failedChannels: string[]; failedPinned: string[] }> {
+  async refreshUser(
+    name: string,
+    fillChannels = false,
+  ): Promise<{ failedChannels: string[]; failedPinned: string[] }> {
     const state = this.getState();
     const user = state.users[name];
     const apiKey = this.env.YOUTUBE_API_KEY ?? "";
@@ -283,12 +286,30 @@ export class MytubeStore extends DurableObject<Env> {
     const channels: ChannelData[] = [];
     for (const url of user.channel_urls) {
       try {
-        const channel = await fetchChannel(url, apiKey);
+        let channel = await fetchChannel(url, apiKey);
         const previous = user.channels.find((c) => c.id === channel.id);
         const prevIds = new Set([...(previous?.videos ?? []), ...(previous?.shorts ?? [])].map((v) => v.id));
-        channel.videos = channel.videos.map((v) => ({ ...v, is_new: !prevIds.has(v.id) }));
-        channel.shorts = channel.shorts.map((v) => ({ ...v, is_new: !prevIds.has(v.id) }));
+        const markNew = (videos: ChannelData["videos"]) =>
+          videos.map((video) => ({ ...video, is_new: !prevIds.has(video.id) }));
+        channel.videos = markNew(channel.videos);
+        channel.shorts = markNew(channel.shorts);
+        let backfillFailed = false;
+        while (fillChannels && channel.videos.length < 12 && channel.next_page_token) {
+          try {
+            const nextPage = await fetchChannel(url, apiKey, fetch, channel.next_page_token);
+            channel = {
+              ...channel,
+              videos: [...channel.videos, ...markNew(nextPage.videos)],
+              shorts: [...channel.shorts, ...markNew(nextPage.shorts)],
+              next_page_token: nextPage.next_page_token,
+            };
+          } catch {
+            backfillFailed = true;
+            break;
+          }
+        }
         channels.push(channel);
+        if (backfillFailed) failedChannels.push(url);
       } catch {
         failedChannels.push(url);
       }
@@ -695,6 +716,6 @@ export default {
     const id = env.MYTUBE_STORE.idFromName("mytube-global");
     const stub = env.MYTUBE_STORE.get(id);
     const usernames = await stub.listUsernames();
-    ctx.waitUntil(Promise.allSettled(usernames.map((name) => stub.refreshUser(name))).then(() => undefined));
+    ctx.waitUntil(Promise.allSettled(usernames.map((name) => stub.refreshUser(name, true))).then(() => undefined));
   },
 };

@@ -65,13 +65,15 @@ describe("fetchChannel", () => {
     expect(channel.shorts.map((v) => v.id)).toEqual(["short"]);
   });
 
-  it("keeps all fetched long-form videos when Shorts are mixed in among the 50 uploads", async () => {
+  it("requests only 12 uploads at a time and separates Shorts from videos", async () => {
     const shorts = Array.from({ length: 5 }, (_, i) => videoItem(`short${i}`, 30, "2026-01-01T00:00:00Z"));
-    const longs = Array.from({ length: 45 }, (_, i) => videoItem(`long${i}`, 240, "2026-01-01T00:00:00Z"));
-    const items = [...shorts, ...longs]; // 50 total: Shorts first, then long-form
+    const longs = Array.from({ length: 7 }, (_, i) => videoItem(`long${i}`, 240, "2026-01-01T00:00:00Z"));
+    const items = [...shorts, ...longs];
     const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
-    expect(channel.videos).toHaveLength(45);
+    const playlistRequest = fetchImpl.mock.calls.find(([url]) => url.includes("/playlistItems?"))?.[0];
+    expect(new URL(playlistRequest!).searchParams.get("maxResults")).toBe("12");
+    expect(channel.videos).toHaveLength(7);
     expect(channel.videos.map((v) => v.id)).toEqual(longs.map((v) => v.id));
     expect(channel.shorts.map((v) => v.id)).toEqual(shorts.map((v) => v.id));
   });
