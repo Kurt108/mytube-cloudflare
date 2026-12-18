@@ -1,7 +1,14 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject, SELF } from "cloudflare:test";
+import {
+  createExecutionContext,
+  createScheduledController,
+  runInDurableObject,
+  SELF,
+  waitOnExecutionContext,
+} from "cloudflare:test";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
+import worker from "../src/index";
 import { network } from "./network";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -629,6 +636,63 @@ describe("MytubeStore Worker — Task 8: /api/search", () => {
       body: JSON.stringify({ query: "anything" }),
     });
     expect(response.status).toBe(502);
+  });
+});
+
+describe("MytubeStore Worker — Task 9: Cron Trigger + per-user scheduled refresh", () => {
+  it("scheduled() refreshes every user's channels and sets generated", async () => {
+    network.use(
+      channelListHandler("UCexample", "Example Channel"),
+      playlistItemsHandler(["cv1"]),
+      videosHandler([{ id: "cv1", durationSeconds: 120 }]),
+    );
+    const userA = newUsername("cronA");
+    const userB = newUsername("cronB");
+    await register(userA);
+    await register(userB);
+
+    const stub = env.MYTUBE_STORE.get(env.MYTUBE_STORE.idFromName("mytube-global"));
+    await runInDurableObject(stub, (_instance, state) => {
+      const row = [...state.storage.sql.exec<{ value: string }>("SELECT value FROM app_state WHERE id = 1")][0];
+      const appState = JSON.parse(row.value);
+      appState.users[userA.toLowerCase()].channel_urls = ["https://www.youtube.com/@examplechannel/videos"];
+      appState.users[userB.toLowerCase()].channel_urls = ["https://www.youtube.com/@examplechannel/videos"];
+      state.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(appState));
+    });
+
+    const ctx = createExecutionContext();
+    await worker.scheduled(createScheduledController(), env, ctx);
+    await waitOnExecutionContext(ctx);
+
+    for (const username of [userA, userB]) {
+      const login = await SELF.fetch("https://mytube.test/api/login", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ username, password: "test-password" }),
+      });
+      const body = (await login.json()) as any;
+      expect(body.channels).toHaveLength(1);
+      expect(body.channels[0].videos.map((v: any) => v.id)).toEqual(["cv1"]);
+      expect(body.generated).not.toBeNull();
+    }
+  });
+
+  it("a user with zero channels and zero pinned videos is a no-op refresh, not an error", async () => {
+    const username = newUsername("cronempty");
+    await register(username);
+
+    const ctx = createExecutionContext();
+    await expect(worker.scheduled(createScheduledController(), env, ctx)).resolves.toBeUndefined();
+    await waitOnExecutionContext(ctx);
+
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username, password: "test-password" }),
+    });
+    const body = (await login.json()) as any;
+    expect(body.channels).toEqual([]);
+    expect(body.pinned_channels).toEqual([]);
   });
 });
 

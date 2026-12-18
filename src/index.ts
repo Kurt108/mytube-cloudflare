@@ -125,6 +125,11 @@ export class MytubeStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE app_state SET value = ? WHERE id = 1", JSON.stringify(state));
   }
 
+  // Public for the same reason as refreshUser — called only from scheduled() via RPC.
+  async listUsernames(): Promise<string[]> {
+    return Object.keys(this.getState().users);
+  }
+
   private async authenticatedUser(request: Request): Promise<string | null> {
     const name = (request.headers.get("X-Mytube-User") ?? "").toLowerCase();
     const password = request.headers.get("X-Mytube-Pass");
@@ -198,7 +203,9 @@ export class MytubeStore extends DurableObject<Env> {
   // a user's channel+pinned-video count fits Workers Free's 50-external-subrequest-per-invocation
   // cap (today's biggest user is ~45). Split a user's own refresh across multiple DO calls if a
   // user ever exceeds that.
-  private async refreshUser(name: string): Promise<{ failedChannels: string[]; failedPinned: string[] }> {
+  // Public (not `private`) so scheduled() on the default export can call it over the DO's RPC
+  // interface via the stub — this is never reachable over HTTP, since no fetch() route exposes it.
+  async refreshUser(name: string): Promise<{ failedChannels: string[]; failedPinned: string[] }> {
     const state = this.getState();
     const user = state.users[name];
     const apiKey = this.env.YOUTUBE_API_KEY ?? "";
@@ -437,5 +444,12 @@ export default {
       return stub.fetch(request);
     }
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const id = env.MYTUBE_STORE.idFromName("mytube-global");
+    const stub = env.MYTUBE_STORE.get(id);
+    const usernames = await stub.listUsernames();
+    ctx.waitUntil(Promise.allSettled(usernames.map((name) => stub.refreshUser(name))).then(() => undefined));
   },
 };
