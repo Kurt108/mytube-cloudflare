@@ -392,7 +392,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     expect(body.channels).toEqual([]);
   });
 
-  it("adding a pinned video whose channel is already subscribed does not appear in pinned_channels", async () => {
+  it("keeps a pinned video visible when its channel is already subscribed", async () => {
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["cv1"]),
@@ -417,7 +417,8 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     expect(response.status).toBe(200);
     const body = (await response.json()) as any;
     expect(body.pinned_video_urls).toEqual(["https://youtu.be/pvTestVid01"]);
-    expect(body.pinned_channels).toEqual([]);
+    expect(body.pinned_channels).toHaveLength(1);
+    expect(body.pinned_channels[0].videos.map((video: any) => video.id)).toEqual(["pvTestVid01"]);
   });
 
   it("subscribing to a pinned channel's underlying channel removes its pinned URLs and adds the real channel", async () => {

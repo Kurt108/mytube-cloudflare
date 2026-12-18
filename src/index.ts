@@ -283,7 +283,6 @@ export class MytubeStore extends DurableObject<Env> {
       }
     }
 
-    const subscribedIds = new Set(channels.map((c) => c.id));
     const failedPinned: string[] = [];
     const groups = new Map<string, PinnedChannelData>();
     for (const url of user.pinned_video_urls) {
@@ -294,7 +293,6 @@ export class MytubeStore extends DurableObject<Env> {
         failedPinned.push(url);
         continue;
       }
-      if (subscribedIds.has(video.channel_id)) continue;
       let group = groups.get(video.channel_id);
       if (!group) {
         group = {
