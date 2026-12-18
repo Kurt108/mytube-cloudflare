@@ -1,6 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import type { AppState, ChannelData, Env, PinnedChannelData, User } from "./types";
-import { isValidChannelUrl, isValidVideoUrl, normalizeChannelUrl } from "./validators";
+import {
+  isValidChannelUrl,
+  isValidVideoUrl,
+  normalizeChannelUrl,
+  normalizeXPostUrl,
+} from "./validators";
 import { fetchChannel, fetchVideo, searchVideos } from "./youtube";
 
 const PBKDF2_ITERATIONS = 100_000; // Cloudflare Workers caps Web Crypto PBKDF2 at 100k, not mytube's old 200k — see README.
@@ -32,6 +37,7 @@ function normalizeState(value: unknown): AppState {
       hash: rawUser.hash as string | null,
       channel_urls: Array.isArray(rawUser.channel_urls) ? (rawUser.channel_urls as string[]) : [],
       pinned_video_urls: Array.isArray(rawUser.pinned_video_urls) ? (rawUser.pinned_video_urls as string[]) : [],
+      x_post_urls: Array.isArray(rawUser.x_post_urls) ? (rawUser.x_post_urls as string[]) : [],
       watched: Array.isArray(rawUser.watched) ? (rawUser.watched as string[]) : [],
       favorites: Array.isArray(rawUser.favorites) ? (rawUser.favorites as string[]) : [],
       dismissed: Array.isArray(rawUser.dismissed) ? (rawUser.dismissed as string[]) : [],
@@ -459,10 +465,14 @@ export class MytubeStore extends DurableObject<Env> {
     let notice: string | undefined;
 
     if (action === "add" && url) {
-      if (!isValidVideoUrl(url)) return jsonResponse(400, { error: "invalid video url" });
+      const xPostUrl = normalizeXPostUrl(url);
+      if (!isValidVideoUrl(url) && !xPostUrl) return jsonResponse(400, { error: "invalid video url" });
       const state = this.getState();
       const user = state.users[name];
-      if (!user.pinned_video_urls.includes(url)) {
+      if (xPostUrl) {
+        if (!user.x_post_urls.includes(xPostUrl)) user.x_post_urls.push(xPostUrl);
+        this.saveState(state);
+      } else if (!user.pinned_video_urls.includes(url)) {
         user.pinned_video_urls.push(url);
         this.saveState(state);
         const { failedPinned } = await this.refreshUser(name);
@@ -471,9 +481,11 @@ export class MytubeStore extends DurableObject<Env> {
     } else if (action === "remove" && url) {
       const state = this.getState();
       const user = state.users[name];
+      const xPostUrl = normalizeXPostUrl(url);
+      if (xPostUrl) user.x_post_urls = user.x_post_urls.filter((item) => item !== xPostUrl);
       user.pinned_video_urls = user.pinned_video_urls.filter((u) => u !== url);
       this.saveState(state);
-      await this.refreshUser(name);
+      if (!xPostUrl) await this.refreshUser(name);
     } else {
       return jsonResponse(400, { error: "action and url required" });
     }
@@ -513,6 +525,7 @@ export class MytubeStore extends DurableObject<Env> {
       ...credentials,
       channel_urls: [],
       pinned_video_urls: [],
+      x_post_urls: [],
       watched: [],
       favorites: [],
       dismissed: [],

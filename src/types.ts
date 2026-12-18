@@ -28,6 +28,7 @@ export interface User {
   hash: string | null;
   channel_urls: string[];
   pinned_video_urls: string[];
+  x_post_urls: string[];
   watched: string[];
   favorites: string[];
   dismissed: string[];
