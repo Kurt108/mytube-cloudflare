@@ -939,6 +939,66 @@ function renderSearch() {
   main.appendChild(grid);
 }
 
+async function loadAdminUsers(container) {
+  container.textContent = "Loading users…";
+  try {
+    const res = await apiFetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "list" }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || "Couldn't load users.");
+
+    const table = document.createElement("table");
+    table.className = "settings-table";
+    const header = document.createElement("tr");
+    const heading = document.createElement("th");
+    heading.textContent = "MyTube username";
+    const actions = document.createElement("th");
+    header.append(heading, actions);
+    table.appendChild(header);
+    for (const username of body.users) {
+      const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      nameCell.textContent = username;
+      const actionCell = document.createElement("td");
+      actionCell.className = "check";
+      if (username !== state.username) {
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.textContent = "Delete user";
+        deleteButton.onclick = async () => {
+          if (!confirm(`Delete the account "${username}" and all its data? This cannot be undone.`)) return;
+          deleteButton.disabled = true;
+          try {
+            const response = await apiFetch("/api/admin/users", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "delete", username }),
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Couldn't delete user.");
+            await loadAdminUsers(container);
+          } catch (error) {
+            alert(error instanceof Error ? error.message : "Couldn't delete user.");
+          } finally {
+            deleteButton.disabled = false;
+          }
+        };
+        actionCell.appendChild(deleteButton);
+      } else {
+        actionCell.textContent = "Admin";
+      }
+      row.append(nameCell, actionCell);
+      table.appendChild(row);
+    }
+    container.replaceChildren(table);
+  } catch (error) {
+    container.textContent = error instanceof Error ? error.message : "Couldn't load users.";
+  }
+}
+
 function renderSettings() {
   const main = document.getElementById("main");
   const table = document.createElement("table");
@@ -978,6 +1038,18 @@ function renderSettings() {
     videoTable.appendChild(tr);
   }
   main.appendChild(videoTable);
+
+  if (state.username === "kurt") {
+    const adminSection = document.createElement("section");
+    adminSection.style.marginTop = "32px";
+    const heading = document.createElement("h2");
+    heading.textContent = "User administration";
+    adminSection.appendChild(heading);
+    const userList = document.createElement("div");
+    adminSection.appendChild(userList);
+    main.appendChild(adminSection);
+    loadAdminUsers(userList);
+  }
 
   const pwForm = document.createElement("form");
   pwForm.style.cssText = "display:flex;flex-direction:column;gap:8px;max-width:240px;margin-top:24px;";

@@ -10,6 +10,8 @@ You can add a public X post URL from **Videos → +**. Its official X embed appe
 
 Share a video or channel with another MyTube user from its **Share** action by entering their username. Shared videos are added to the recipient's Home like manually added videos; shared channels are added to their subscriptions.
 
+The `kurt` account has a **User administration** section in Settings that lists registered accounts and allows deleting other users. Only `kurt` can use its authenticated admin API, and the admin account itself cannot be deleted from this dashboard.
+
 ## Local development
 
 Requirements: Node.js 22.12 or newer and an authenticated Cloudflare account for deployment.
@@ -101,6 +103,7 @@ Import endpoints require the secret and become permanently unavailable after `/c
 | `POST /api/channels`, `/api/videos` | `add` / `remove`, same request/response shape as before, minus the `data_file` field — `channels`/`pinned_channels` now come back inline on every response. |
 | `POST /api/share-recipients` | Authenticated. Returns the sorted usernames of other registered users for the share dropdown. |
 | `POST /api/share` | Authenticated. Takes `recipient`, `type` (`video` or `channel`), and `url`; adds a shared video or channel subscription to another MyTube user's account. |
+| `POST /api/admin/users` | Authenticated as `kurt` only. `list` returns registered usernames; `delete` removes a specified user's account and data. |
 | `POST /api/watched`, `/api/favorite`, `/api/dismissed` | Unchanged. |
 | `POST /api/search` | Now backed by the YouTube Data API v3 (`search.list` + `videos.list`) instead of `yt-dlp`, which can't run inside a Worker. |
 

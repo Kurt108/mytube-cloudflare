@@ -257,6 +257,62 @@ describe("MytubeStore Worker — Task 3: account + reset-password", () => {
   });
 });
 
+describe("MytubeStore Worker — Kurt user administration", () => {
+  it("allows Kurt to list registered users and delete another user", async () => {
+    const target = newUsername("admin-target");
+    await register("kurt");
+    await register(target);
+
+    const list = await SELF.fetch("https://mytube.test/api/admin/users", {
+      method: "POST",
+      headers: authHeaders("kurt"),
+      body: JSON.stringify({ action: "list" }),
+    });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({ users: [target, "kurt"] });
+
+    const deleted = await SELF.fetch("https://mytube.test/api/admin/users", {
+      method: "POST",
+      headers: authHeaders("kurt"),
+      body: JSON.stringify({ action: "delete", username: target }),
+    });
+    expect(deleted.status).toBe(200);
+    const login = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: target, password: "test-password" }),
+    });
+    expect(login.status).toBe(401);
+  });
+
+  it("denies user administration to non-Kurt users and protects Kurt's account", async () => {
+    const regular = newUsername("regular-admin");
+    await register("kurt");
+    await register(regular);
+
+    const forbidden = await SELF.fetch("https://mytube.test/api/admin/users", {
+      method: "POST",
+      headers: authHeaders(regular),
+      body: JSON.stringify({ action: "list" }),
+    });
+    expect(forbidden.status).toBe(403);
+
+    const selfDelete = await SELF.fetch("https://mytube.test/api/admin/users", {
+      method: "POST",
+      headers: authHeaders("kurt"),
+      body: JSON.stringify({ action: "delete", username: "kurt" }),
+    });
+    expect(selfDelete.status).toBe(400);
+
+    const stillExists = await SELF.fetch("https://mytube.test/api/login", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ username: "kurt", password: "test-password" }),
+    });
+    expect(stillExists.status).toBe(200);
+  });
+});
+
 const RETRY_NOTICE =
   "Couldn't fetch that from YouTube right now (it may be temporarily blocked or rate-limited). " +
   "Try again in a bit, or it'll retry automatically on tonight's refresh.";

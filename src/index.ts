@@ -186,6 +186,7 @@ export class MytubeStore extends DurableObject<Env> {
     if (!name) return jsonResponse(401, { error: "unauthorized" });
 
     if (pathname === "/api/account") return this.account(name, body);
+    if (pathname === "/api/admin/users") return this.adminUsers(name, body);
     if (pathname === "/api/channels") return this.channels(name, body);
     if (pathname === "/api/videos") return this.videos(name, body);
     if (pathname === "/api/share-recipients") return this.shareRecipients(name);
@@ -650,6 +651,29 @@ export class MytubeStore extends DurableObject<Env> {
       if (!latestUser) return jsonResponse(401, { error: "unauthorized" });
       latestState.users[name] = { ...latestUser, ...credentials };
       this.saveState(latestState);
+      return jsonResponse(200, { ok: true });
+    }
+    return jsonResponse(400, { error: "action required" });
+  }
+
+  private adminUsers(name: string, body: Record<string, unknown>): Response {
+    if (name !== "kurt") return jsonResponse(403, { error: "admin access required" });
+    const action = body.action;
+    const state = this.getState();
+    if (action === "list") {
+      const users = Object.entries(state.users)
+        .filter(([, user]) => Boolean(user.hash))
+        .map(([username]) => username)
+        .sort();
+      return jsonResponse(200, { users });
+    }
+    if (action === "delete") {
+      const username = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+      if (!username) return jsonResponse(400, { error: "username required" });
+      if (username === name) return jsonResponse(400, { error: "cannot delete the admin account" });
+      if (!state.users[username]) return jsonResponse(404, { error: "user not found" });
+      delete state.users[username];
+      this.saveState(state);
       return jsonResponse(200, { ok: true });
     }
     return jsonResponse(400, { error: "action required" });
