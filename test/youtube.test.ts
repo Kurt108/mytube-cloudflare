@@ -40,7 +40,7 @@ function channelFixture(videoItems: ReturnType<typeof videoItem>[]): (url: strin
 }
 
 describe("fetchChannel", () => {
-  it("excludes Shorts (<60s) and keeps the newest 10 remaining, in order", async () => {
+  it("separates Shorts (<60s) and keeps the newest 10 long-form videos", async () => {
     const items = [
       videoItem("v1", 120, "2026-01-01T00:00:00Z"),
       videoItem("v2", 30, "2026-01-02T00:00:00Z"),
@@ -49,6 +49,7 @@ describe("fetchChannel", () => {
     const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
     expect(channel.videos.map((v) => v.id)).toEqual(["v1", "v3"]);
+    expect(channel.shorts.map((v) => v.id)).toEqual(["v2"]);
   });
 
   it("keeps a video exactly 60s long (boundary: >= SHORT_MAX_SECONDS, not >)", async () => {
@@ -56,6 +57,7 @@ describe("fetchChannel", () => {
     const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
     expect(channel.videos.map((v) => v.id)).toEqual(["v1"]);
+    expect(channel.shorts).toEqual([]);
   });
 
   it("filters Shorts before slicing to 10, so Shorts mixed in early don't cut off long-form videos", async () => {
@@ -66,6 +68,7 @@ describe("fetchChannel", () => {
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
     expect(channel.videos).toHaveLength(10);
     expect(channel.videos.map((v) => v.id)).toEqual(longs.slice(0, 10).map((v) => v.id));
+    expect(channel.shorts.map((v) => v.id)).toEqual(shorts.map((v) => v.id));
   });
 
   it("throws YouTubeAPIError when channels.list returns no items", async () => {

@@ -35,6 +35,7 @@ function normalizeState(value: unknown): AppState {
       watched: Array.isArray(rawUser.watched) ? (rawUser.watched as string[]) : [],
       favorites: Array.isArray(rawUser.favorites) ? (rawUser.favorites as string[]) : [],
       dismissed: Array.isArray(rawUser.dismissed) ? (rawUser.dismissed as string[]) : [],
+      display_shorts: Array.isArray(rawUser.display_shorts) ? (rawUser.display_shorts as string[]) : [],
       video_cache: isRecord(rawUser.video_cache) ? (rawUser.video_cache as User["video_cache"]) : {},
       channels: Array.isArray(rawUser.channels) ? (rawUser.channels as User["channels"]) : [],
       pinned_channels: Array.isArray(rawUser.pinned_channels) ? (rawUser.pinned_channels as User["pinned_channels"]) : [],
@@ -275,8 +276,9 @@ export class MytubeStore extends DurableObject<Env> {
       try {
         const channel = await fetchChannel(url, apiKey);
         const previous = user.channels.find((c) => c.id === channel.id);
-        const prevIds = new Set((previous?.videos ?? []).map((v) => v.id));
+        const prevIds = new Set([...(previous?.videos ?? []), ...(previous?.shorts ?? [])].map((v) => v.id));
         channel.videos = channel.videos.map((v) => ({ ...v, is_new: !prevIds.has(v.id) }));
+        channel.shorts = channel.shorts.map((v) => ({ ...v, is_new: !prevIds.has(v.id) }));
         channels.push(channel);
       } catch {
         failedChannels.push(url);
@@ -302,6 +304,7 @@ export class MytubeStore extends DurableObject<Env> {
           source_url: url,
           source_urls: [],
           videos: [],
+          shorts: [],
         };
         groups.set(video.channel_id, group);
       }
@@ -331,6 +334,23 @@ export class MytubeStore extends DurableObject<Env> {
 
   private async channels(name: string, body: Record<string, unknown>): Promise<Response> {
     const action = body.action;
+    if (action === "set_shorts") {
+      const channelId = typeof body.channelId === "string" ? body.channelId.trim() : "";
+      if (!channelId || typeof body.enabled !== "boolean") {
+        return jsonResponse(400, { error: "channelId and enabled are required" });
+      }
+      const state = this.getState();
+      const user = state.users[name];
+      if (!user.channels.some((channel) => channel.id === channelId)) {
+        return jsonResponse(404, { error: "channel not found" });
+      }
+      user.display_shorts = body.enabled
+        ? [...new Set([...user.display_shorts, channelId])]
+        : user.display_shorts.filter((id) => id !== channelId);
+      this.saveState(state);
+      return jsonResponse(200, userSlice(state, name));
+    }
+
     const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
     const url = normalizeChannelUrl(rawUrl);
     let notice: string | undefined;
@@ -434,6 +454,7 @@ export class MytubeStore extends DurableObject<Env> {
       watched: [],
       favorites: [],
       dismissed: [],
+      display_shorts: [],
       video_cache: {},
       channels: [],
       pinned_channels: [],
