@@ -45,7 +45,12 @@
   .channel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .channel-heading h2 { margin: 0; }
   .shorts-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; cursor: pointer; }
-  .shorts-toggle input { accent-color: var(--accent); }
+  .shorts-toggle, .load-more-btn {
+    background: var(--chip); border: 1px solid var(--border); color: var(--fg);
+    padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer;
+  }
+  .shorts-toggle[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+  .home-toolbar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
   .video { display: block; }
   .thumb-wrap { position: relative; aspect-ratio: 16/9; overflow: hidden; border-radius: 8px; background: var(--chip); }
@@ -184,6 +189,9 @@
 <script>
 let state = null;  // user slice from /api/login or a mutating endpoint: { username, channel_urls, channels, pinned_channels, watched, favorites, dismissed, generated }
 let currentView = "home"; // home | watched | favorites | dismissed | settings | channel:<id>
+const DEFAULT_VIDEOS_PER_CHANNEL = 12;
+const MORE_VIDEOS_PER_CHANNEL = 12;
+let videosPerChannel = DEFAULT_VIDEOS_PER_CHANNEL;
 
 let pendingApiRequests = 0;
 let loadingTimer = null;
@@ -256,6 +264,10 @@ function channelVideos(ch) {
   return videos.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 }
 
+function displayShortsEnabled(channelId) {
+  return (state.display_shorts || []).includes(channelId);
+}
+
 async function setDisplayShorts(channelId, enabled) {
   const res = await apiFetch("/api/channels", {
     method: "POST",
@@ -284,14 +296,14 @@ function channelHeading(ch) {
   h2.appendChild(link);
   heading.appendChild(h2);
 
-  const label = document.createElement("label");
-  label.className = "shorts-toggle";
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.checked = (state.display_shorts || []).includes(ch.id);
-  checkbox.onchange = () => setDisplayShorts(ch.id, checkbox.checked);
-  label.append(checkbox, document.createTextNode("Display shorts"));
-  heading.appendChild(label);
+  const shortsButton = document.createElement("button");
+  const enabled = displayShortsEnabled(ch.id);
+  shortsButton.type = "button";
+  shortsButton.className = "shorts-toggle";
+  shortsButton.textContent = `Display shorts: ${enabled ? "On" : "Off"}`;
+  shortsButton.setAttribute("aria-pressed", String(enabled));
+  shortsButton.onclick = () => setDisplayShorts(ch.id, !enabled);
+  heading.appendChild(shortsButton);
   return heading;
 }
 
@@ -593,8 +605,35 @@ function renderSidebar() {
 function renderHome(filterChannelId) {
   const main = document.getElementById("main");
   const channels = visibleChannels().filter(ch => !filterChannelId || ch.id === filterChannelId);
-  const recentAddedVideos = filterChannelId ? [] : addedVideos();
-  const addedVideoIds = new Set(recentAddedVideos.map(video => video.id));
+  const allAddedVideos = filterChannelId ? [] : addedVideos();
+  const recentAddedVideos = allAddedVideos.filter(video =>
+    !isWatched(video.id) && !isFavorite(video.id) && !isDismissed(video.id)
+  );
+  const addedVideoIds = new Set(allAddedVideos.map(video => video.id));
+  const visibleByChannel = new Map(channels.map(ch => {
+    const candidates = channelVideos(ch).filter(v =>
+      !isWatched(v.id) && !isFavorite(v.id) && !isDismissed(v.id) &&
+      (filterChannelId || !addedVideoIds.has(v.id))
+    );
+    return [ch.id, candidates];
+  }));
+  const moreAvailable = [...visibleByChannel.values()].some(videos => videos.length > videosPerChannel);
+  if (channels.length > 0) {
+    const toolbar = document.createElement("div");
+    toolbar.className = "home-toolbar";
+    if (moreAvailable) {
+      const loadMore = document.createElement("button");
+      loadMore.type = "button";
+      loadMore.className = "load-more-btn";
+      loadMore.textContent = `Load ${MORE_VIDEOS_PER_CHANNEL} more`;
+      loadMore.onclick = () => {
+        videosPerChannel += MORE_VIDEOS_PER_CHANNEL;
+        render();
+      };
+      toolbar.appendChild(loadMore);
+    }
+    main.appendChild(toolbar);
+  }
   if (recentAddedVideos.length > 0) {
     const section = document.createElement("section");
     section.className = "channel";
@@ -605,16 +644,12 @@ function renderHome(filterChannelId) {
     section.appendChild(grid);
     main.appendChild(section);
   }
-  const hasUnwatchedVideos = channels.some(ch =>
-    channelVideos(ch).some(v => !isWatched(v.id) && !isDismissed(v.id))
-  );
+  const hasUnwatchedVideos = [...visibleByChannel.values()].some(videos => videos.length > 0);
   if (recentAddedVideos.length === 0 && !hasUnwatchedVideos && !filterChannelId) {
     main.innerHTML = '<div class="empty">No unwatched videos.</div>';
   }
   for (const ch of channels) {
-    const unwatched = channelVideos(ch).filter(v =>
-      !isWatched(v.id) && !isDismissed(v.id) && (filterChannelId || !addedVideoIds.has(v.id))
-    );
+    const unwatched = (visibleByChannel.get(ch.id) || []).slice(0, videosPerChannel);
     if (unwatched.length === 0 && !filterChannelId) continue;
     const section = document.createElement("section");
     section.className = "channel";
@@ -825,6 +860,7 @@ async function login(username, password) {
 
 function showApp(userState, password) {
   state = userState;
+  videosPerChannel = DEFAULT_VIDEOS_PER_CHANNEL;
   localStorage.setItem("mytube.user", userState.username);
   localStorage.setItem("mytube.pass", password);
   document.getElementById("gate").style.display = "none";

@@ -325,7 +325,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["cv1", "cv2"]),
-      videosHandler([{ id: "cv1", durationSeconds: 120 }, { id: "cv2", durationSeconds: 90 }]),
+      videosHandler([{ id: "cv1", durationSeconds: 240 }, { id: "cv2", durationSeconds: 210 }]),
     );
     const username = newUsername("addchannel");
     await register(username);
@@ -345,7 +345,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["long1", "short1"]),
-      videosHandler([{ id: "long1", durationSeconds: 120 }, { id: "short1", durationSeconds: 30 }]),
+      videosHandler([{ id: "long1", durationSeconds: 240 }, { id: "short1", durationSeconds: 30 }]),
     );
     const username = newUsername("shortspref");
     await register(username);
@@ -411,7 +411,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["cv1"]),
-      videosHandler([{ id: "cv1", durationSeconds: 120 }]),
+      videosHandler([{ id: "cv1", durationSeconds: 240 }]),
     );
     const username = newUsername("removechannel");
     await register(username);
@@ -436,7 +436,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["cv1"]),
-      videosHandler([{ id: "cv1", durationSeconds: 120 }], {
+      videosHandler([{ id: "cv1", durationSeconds: 240 }], {
         id: "pvTestVid01",
         channelId: "UCexample",
         channelName: "Example Channel",
@@ -482,7 +482,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     network.use(
       channelListHandler("UCexample", "Example Channel", true),
       playlistItemsHandler(["cv1"]),
-      videosHandler([{ id: "cv1", durationSeconds: 120 }], {
+      videosHandler([{ id: "cv1", durationSeconds: 240 }], {
         id: "pvTestVid01",
         channelId: "UCexample",
         channelName: "Example Channel",
@@ -509,7 +509,7 @@ describe("MytubeStore Worker — Task 6: /api/channels and /api/videos with imme
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["cv1"]),
-      videosHandler([{ id: "cv1", durationSeconds: 120 }], {
+      videosHandler([{ id: "cv1", durationSeconds: 240 }], {
         id: "pvTestVid01",
         channelId: "UCother",
         channelName: "Other Channel",
@@ -685,7 +685,7 @@ describe("MytubeStore Worker — Task 9: Cron Trigger + per-user scheduled refre
     network.use(
       channelListHandler("UCexample", "Example Channel"),
       playlistItemsHandler(["cv1"]),
-      videosHandler([{ id: "cv1", durationSeconds: 120 }]),
+      videosHandler([{ id: "cv1", durationSeconds: 240 }]),
     );
     const userA = newUsername("cronA");
     const userB = newUsername("cronB");

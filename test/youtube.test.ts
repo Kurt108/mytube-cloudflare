@@ -40,11 +40,11 @@ function channelFixture(videoItems: ReturnType<typeof videoItem>[]): (url: strin
 }
 
 describe("fetchChannel", () => {
-  it("separates Shorts (<60s) and keeps the newest 10 long-form videos", async () => {
+  it("separates videos up to three minutes as Shorts", async () => {
     const items = [
-      videoItem("v1", 120, "2026-01-01T00:00:00Z"),
+      videoItem("v1", 240, "2026-01-01T00:00:00Z"),
       videoItem("v2", 30, "2026-01-02T00:00:00Z"),
-      videoItem("v3", 90, "2026-01-03T00:00:00Z"),
+      videoItem("v3", 210, "2026-01-03T00:00:00Z"),
     ];
     const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
@@ -52,22 +52,25 @@ describe("fetchChannel", () => {
     expect(channel.shorts.map((v) => v.id)).toEqual(["v2"]);
   });
 
-  it("keeps a video exactly 60s long (boundary: >= SHORT_MAX_SECONDS, not >)", async () => {
-    const items = [videoItem("v1", 60, "2026-01-01T00:00:00Z")];
+  it("classifies a three-minute video as a Short and a longer video as long-form", async () => {
+    const items = [
+      videoItem("short", 180, "2026-01-01T00:00:00Z"),
+      videoItem("long", 181, "2026-01-02T00:00:00Z"),
+    ];
     const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
-    expect(channel.videos.map((v) => v.id)).toEqual(["v1"]);
-    expect(channel.shorts).toEqual([]);
+    expect(channel.videos.map((v) => v.id)).toEqual(["long"]);
+    expect(channel.shorts.map((v) => v.id)).toEqual(["short"]);
   });
 
-  it("filters Shorts before slicing to 10, so Shorts mixed in early don't cut off long-form videos", async () => {
+  it("keeps all fetched long-form videos when Shorts are mixed in among the 50 uploads", async () => {
     const shorts = Array.from({ length: 5 }, (_, i) => videoItem(`short${i}`, 30, "2026-01-01T00:00:00Z"));
-    const longs = Array.from({ length: 25 }, (_, i) => videoItem(`long${i}`, 120, "2026-01-01T00:00:00Z"));
-    const items = [...shorts, ...longs]; // 30 total: 5 Shorts first, then 25 long-form
+    const longs = Array.from({ length: 45 }, (_, i) => videoItem(`long${i}`, 240, "2026-01-01T00:00:00Z"));
+    const items = [...shorts, ...longs]; // 50 total: Shorts first, then long-form
     const fetchImpl = vi.fn(async (url: string) => channelFixture(items)(url));
     const channel = await fetchChannel("https://www.youtube.com/@name/videos", "test-key", fetchImpl as any);
-    expect(channel.videos).toHaveLength(10);
-    expect(channel.videos.map((v) => v.id)).toEqual(longs.slice(0, 10).map((v) => v.id));
+    expect(channel.videos).toHaveLength(45);
+    expect(channel.videos.map((v) => v.id)).toEqual(longs.map((v) => v.id));
     expect(channel.shorts.map((v) => v.id)).toEqual(shorts.map((v) => v.id));
   });
 
