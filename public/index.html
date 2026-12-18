@@ -605,11 +605,15 @@ function renderSidebar() {
 function renderHome(filterChannelId) {
   const main = document.getElementById("main");
   const channels = visibleChannels().filter(ch => !filterChannelId || ch.id === filterChannelId);
-  const recentAddedVideos = filterChannelId ? [] : addedVideos();
-  const addedVideoIds = new Set(recentAddedVideos.map(video => video.id));
+  const allAddedVideos = filterChannelId ? [] : addedVideos();
+  const recentAddedVideos = allAddedVideos.filter(video =>
+    !isWatched(video.id) && !isFavorite(video.id) && !isDismissed(video.id)
+  );
+  const addedVideoIds = new Set(allAddedVideos.map(video => video.id));
   const visibleByChannel = new Map(channels.map(ch => {
     const candidates = channelVideos(ch).filter(v =>
-      !isWatched(v.id) && !isDismissed(v.id) && (filterChannelId || !addedVideoIds.has(v.id))
+      !isWatched(v.id) && !isFavorite(v.id) && !isDismissed(v.id) &&
+      (filterChannelId || !addedVideoIds.has(v.id))
     );
     return [ch.id, candidates];
   }));
@@ -640,9 +644,7 @@ function renderHome(filterChannelId) {
     section.appendChild(grid);
     main.appendChild(section);
   }
-  const hasUnwatchedVideos = channels.some(ch =>
-    channelVideos(ch).some(v => !isWatched(v.id) && !isDismissed(v.id))
-  );
+  const hasUnwatchedVideos = [...visibleByChannel.values()].some(videos => videos.length > 0);
   if (recentAddedVideos.length === 0 && !hasUnwatchedVideos && !filterChannelId) {
     main.innerHTML = '<div class="empty">No unwatched videos.</div>';
   }
