@@ -1,0 +1,10 @@
+.claude/
+.idea
+.vscode
+*.tmp
+*.log
+.flox/
+node_modules/
+.wrangler/
+.dev.vars
+worker-configuration.d.ts

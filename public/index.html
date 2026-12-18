@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mytube</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f0f0f; --fg: #f1f1f1; --border: #272727; --muted: #888;
+    --chip: #272727; --chip-fg: #aaa; --accent: #3ea6ff; --accent-fg: #0f0f0f;
+    --input-bg: #272727; --input-border: #3a3a3a;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #fff; --fg: #0f0f0f; --border: #e0e0e0; --muted: #666;
+    --chip: #f0f0f0; --chip-fg: #444; --accent: #065fd4; --accent-fg: #fff;
+    --input-bg: #f0f0f0; --input-border: #ccc;
+  }
+  * { box-sizing: border-box; }
+  body { font-family: Roboto, Arial, sans-serif; margin: 0; background: var(--bg); color: var(--fg); }
+  a { color: inherit; }
+
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--border); }
+  header h1 { margin: 0; font-size: 20px; flex: 0 0 auto; }
+  .spacer { flex: 1; }
+  .whoami { color: var(--muted); font-size: 13px; }
+  .gear { background: none; border: none; color: var(--chip-fg); font-size: 20px; cursor: pointer; }
+  .icon-btn { background: var(--chip); border: none; color: var(--chip-fg); width: 28px; height: 28px; border-radius: 50%; cursor: pointer; font-size: 16px; line-height: 1; }
+  .section-label-row { display: flex; align-items: center; justify-content: space-between; padding: 16px 12px 4px; }
+  .section-label-row .section-label { padding: 0; }
+
+  .layout { display: flex; position: relative; }
+  nav.sidebar { width: 220px; flex: 0 0 220px; padding: 16px 8px; border-right: 1px solid var(--border); min-height: calc(100vh - 53px); background: var(--bg); }
+  .menuBtn { display: none; }
+  nav.sidebar button { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--fg); padding: 10px 12px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  nav.sidebar button.active { background: var(--chip); }
+  nav.sidebar .section-label { color: var(--muted); font-size: 11px; text-transform: uppercase; padding: 16px 12px 4px; }
+  nav.sidebar .info-note { color: var(--muted); font-size: 11px; padding: 2px 12px 10px; line-height: 1.4; }
+  nav.sidebar hr { border-color: var(--border); margin: 8px 0; }
+
+  main { flex: 1; padding: 24px; max-width: 1400px; }
+  .channel h2 { font-size: 18px; margin: 0 0 12px; }
+  .channel { margin-bottom: 40px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .video { display: block; }
+  .thumb-wrap { position: relative; aspect-ratio: 16/9; overflow: hidden; border-radius: 8px; background: var(--chip); }
+  .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb-wrap iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .play-trigger { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; position: relative; }
+  .play-trigger::after { content: "\25B6"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 44px; height: 44px; line-height: 44px; text-align: center; background: rgba(0,0,0,.7); color: #fff; border-radius: 50%; font-size: 16px; }
+  .dur { position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,.8); color: #fff; font-size: 12px; padding: 1px 4px; border-radius: 3px; }
+  .thumb-loading { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: var(--muted); font-size: 13px; }
+  .play-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; padding: 12px; text-align: center; font-size: 12px; color: var(--muted); }
+  .play-error a { color: var(--accent); text-decoration: underline; }
+  .video-title { margin-top: 8px; font-size: 14px; line-height: 1.3; }
+  .video-title a { text-decoration: none; }
+  .video-title a:hover { text-decoration: underline; }
+  .video-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+  .video-actions button { background: var(--chip); border: none; color: var(--chip-fg); font-size: 12px; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+  .video-actions button.on { background: var(--accent); color: var(--accent-fg); }
+
+  .settings-table { border-collapse: collapse; width: 100%; max-width: 600px; }
+  .settings-table th, .settings-table td { border-bottom: 1px solid var(--border); padding: 8px 12px; text-align: left; font-size: 14px; }
+  .settings-table td.check { text-align: center; }
+  .settings-note { color: var(--muted); font-size: 13px; max-width: 600px; margin-top: 16px; line-height: 1.5; }
+
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 24px; }
+  .empty { color: var(--muted); padding: 24px; }
+
+  #gate { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; z-index: 100; }
+  #gate form { display: flex; flex-direction: column; gap: 12px; width: 240px; }
+  #gate input { background: var(--input-bg); border: 1px solid var(--input-border); color: var(--fg); padding: 10px 12px; border-radius: 6px; font-size: 14px; }
+  #gate button { background: var(--accent); border: none; color: var(--accent-fg); padding: 10px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+  #gate button:disabled { background: var(--chip); color: var(--muted); cursor: not-allowed; }
+  .pw-wrap { position: relative; }
+  .pw-wrap input { width: 100%; padding-right: 32px; }
+  .pw-wrap .pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--muted); cursor: pointer; padding: 4px; display: flex; }
+  .gate-error { color: #f66; font-size: 13px; min-height: 16px; }
+  #gate .gate-link { color: var(--accent); font-size: 13px; text-align: center; text-decoration: none; cursor: pointer; }
+
+  @media (max-width: 700px) {
+    header { flex-wrap: wrap; padding: 10px 12px; }
+    #searchForm { order: 10; width: 100%; }
+    #searchInput { flex: 1; width: auto !important; }
+    .menuBtn { display: inline-flex; align-items: center; justify-content: center; }
+    nav.sidebar {
+      position: fixed; top: 0; left: -260px; bottom: 0; z-index: 60;
+      width: 240px; flex: 0 0 240px;
+      border-right: 1px solid var(--border); box-shadow: 2px 0 12px rgba(0,0,0,.4);
+      transition: left .2s ease; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    }
+    nav.sidebar.open { left: 0; }
+    main { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <form id="gateForm">
+    <input type="text" id="gateUsername" placeholder="Username" autofocus autocomplete="username">
+    <input type="password" id="gatePassword" placeholder="Password" autocomplete="current-password">
+    <button type="submit">Enter</button>
+    <div class="gate-error" id="gateError"></div>
+    <a href="#" class="gate-link" id="toParoleStep">Register</a>
+  </form>
+  <form id="paroleForm" style="display:none">
+    <div class="pw-wrap">
+      <input type="password" id="paroleInput" placeholder="Parole" autocomplete="off">
+      <button type="button" class="pw-toggle" id="paroleToggle" title="Show parole">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+      </button>
+    </div>
+    <button type="submit">Continue</button>
+    <div class="gate-error" id="paroleError"></div>
+    <a href="#" class="gate-link" id="backToLoginFromParole">Back to login</a>
+  </form>
+  <form id="registerForm" style="display:none">
+    <input type="text" id="registerUsername" placeholder="Username" autocomplete="username">
+    <input type="password" id="registerPassword" placeholder="Password" autocomplete="new-password">
+    <input type="password" id="registerPassword2" placeholder="Repeat password" autocomplete="new-password">
+    <button type="submit" disabled>Create account</button>
+    <div class="gate-error" id="registerError"></div>
+    <a href="#" class="gate-link" id="backToLoginFromRegister">Back to login</a>
+  </form>
+</div>
+
+<header>
+  <button class="icon-btn menuBtn" id="menuBtn" title="Toggle menu">&#9776;</button>
+  <h1>mytube</h1>
+  <form id="searchForm" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+    <input type="text" id="searchInput" placeholder="Search YouTube" title="Search can take a few seconds" style="background:var(--input-bg);border:1px solid var(--input-border);color:var(--fg);padding:6px 10px;border-radius:6px;font-size:13px;width:220px;">
+    <button type="submit" class="icon-btn" style="border-radius:6px;width:auto;padding:0 10px;">Search</button>
+    <span style="color:var(--muted);font-size:11px;">Can be slow — results may take a few seconds</span>
+  </form>
+  <div class="spacer"></div>
+  <span id="whoami" class="whoami"></span>
+  <button class="icon-btn" id="logoutBtn" title="Log out">&#8646;</button>
+  <button class="icon-btn" id="themeBtn" title="Toggle theme">&#9728;</button>
+  <button class="gear" id="settingsBtn" title="Settings">&#9881;</button>
+</header>
+
+<div class="layout">
+  <nav class="sidebar" id="sidebar"></nav>
+  <main id="main"></main>
+</div>
+
+<footer id="footer"></footer>
+
+<script>
+let data = null;   // this user's data file: { generated, channels: [{id,name,url,videos:[...]}] }
+let state = null;  // user slice from /api/login or a mutating endpoint: { username, data_file, channel_urls, watched, favorites, dismissed }
+let currentView = "home"; // home | watched | favorites | dismissed | settings | channel:<id>
+
+function apiFetch(path, opts = {}) {
+  return fetch(path, {
+    ...opts,
+    headers: {
+      ...(opts.headers || {}),
+      "X-Mytube-User": localStorage.getItem("mytube.user") || "",
+      "X-Mytube-Pass": localStorage.getItem("mytube.pass") || "",
+    },
+  });
+}
+
+const DATA_AUTH = "Basic " + btoa("mytube:mytube-data-9f3c1a");
+
+async function fetchData() {
+  if (!state.data_file) return { generated: null, channels: [] };
+  const res = await fetch(`data/${state.data_file}.json`, { headers: { "Authorization": DATA_AUTH }, cache: "no-store" });
+  if (!res.ok) return { generated: null, channels: [] };
+  return res.json();
+}
+
+async function loadAll() {
+  data = await fetchData();
+  render();
+}
+
+function visibleChannels() {
+  return data.channels.slice().sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function pinnedChannels() {
+  return (data.pinned_channels || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function isWatched(videoId) { return state.watched.includes(videoId); }
+function isFavorite(videoId) { return state.favorites.includes(videoId); }
+function isDismissed(videoId) { return state.dismissed.includes(videoId); }
+
+async function toggle(bucket, videoId, on, video) {
+  const res = await apiFetch(`/api/${bucket}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ videoId, on, video }),
+  });
+  state = await res.json();
+  render();
+}
+
+let searchState = { status: "idle", videos: [] }; // idle | loading | error | done
+
+async function runSearch(query) {
+  searchState = { status: "loading", videos: [] };
+  currentView = "search";
+  render();
+  try {
+    const res = await apiFetch("/api/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+    if (!res.ok) throw new Error();
+    searchState = { status: "done", videos: (await res.json()).videos };
+  } catch {
+    searchState = { status: "error", videos: [] };
+  }
+  render();
+}
+
+async function changePassword(newPassword) {
+  const res = await apiFetch("/api/account", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "change_password", password: newPassword }),
+  });
+  if (res.ok) localStorage.setItem("mytube.pass", newPassword);
+  return res.ok;
+}
+
+async function deleteAccount() {
+  if (!confirm("Delete your account? This removes your channels and watched/favorites history.")) return;
+  await apiFetch("/api/account", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete" }),
+  });
+  logout();
+}
+
+function logout() {
+  localStorage.removeItem("mytube.user");
+  localStorage.removeItem("mytube.pass");
+  location.reload();
+}
+
+async function addChannel() {
+  const url = prompt("YouTube channel URL (e.g. https://www.youtube.com/@name/videos):");
+  if (!url) return;
+  const res = await apiFetch("/api/channels", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "add", url: url.trim() }),
+  });
+  state = await res.json();
+  if (state.notice) alert(state.notice);
+  data = await fetchData();
+  render();
+}
+
+async function removeChannel(sourceUrl) {
+  if (!confirm("Delete this channel?")) return;
+  const res = await apiFetch("/api/channels", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "remove", url: sourceUrl }),
+  });
+  state = await res.json();
+  data = await fetchData();
+  render();
+}
+
+async function addVideo() {
+  const url = prompt("YouTube video URL:");
+  if (!url) return;
+  const res = await apiFetch("/api/videos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "add", url: url.trim() }),
+  });
+  state = await res.json();
+  if (state.notice) alert(state.notice);
+  data = await fetchData();
+  render();
+}
+
+async function removeVideo(url) {
+  if (!confirm("Remove this video?")) return;
+  const res = await apiFetch("/api/videos", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "remove", url }),
+  });
+  state = await res.json();
+  data = await fetchData();
+  render();
+}
+
+async function subscribeChannel(ch) {
+  const res = await apiFetch("/api/channels", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "add", url: ch.url, remove_pinned_urls: ch.source_urls || [] }),
+  });
+  state = await res.json();
+  data = await fetchData();
+  if (currentView === "pinned:" + ch.id) currentView = "home";
+  render();
+}
+
+function fmtDur(seconds) {
+  const m = Math.floor(seconds / 60), s = seconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+let playingThumb = null; // thumb-wrap currently showing an iframe, so we can revert it
+
+async function playInline(thumbWrap, videoId) {
+  if (playingThumb && playingThumb !== thumbWrap) revertThumb(playingThumb);
+  playingThumb = thumbWrap;
+  thumbWrap.innerHTML = `<div class="thumb-loading">Loading…</div>`;
+
+  let embeddable = true;
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?url=https://youtu.be/${videoId}&format=json`);
+    embeddable = res.ok;
+  } catch {
+    embeddable = true; // can't check (offline/CORS) - try the embed anyway
+  }
+  if (playingThumb !== thumbWrap) return; // user moved on while we were checking
+
+  if (!embeddable) {
+    thumbWrap.innerHTML = `<div class="play-error">Can't play here — likely private, age-restricted, or embedding disabled by the uploader.
+      <a href="https://www.youtube.com/watch?v=${videoId}" target="_blank" rel="noopener">Open on YouTube</a></div>`;
+    return;
+  }
+  thumbWrap.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+    allowfullscreen></iframe>`;
+}
+
+function revertThumb(thumbWrap) {
+  thumbWrap.innerHTML = thumbWrap.dataset.thumbHtml;
+  wireThumb(thumbWrap);
+}
+
+function wireThumb(thumbWrap) {
+  thumbWrap.querySelector(".play-trigger").onclick = () => playInline(thumbWrap, thumbWrap.dataset.videoId);
+}
+
+function videoCard(v) {
+  const watched = isWatched(v.id);
+  const fav = isFavorite(v.id);
+  const dismissed = isDismissed(v.id);
+  const el = document.createElement("div");
+  el.className = "video";
+  const thumbHtml = `<button class="play-trigger" title="Play"><img src="${v.thumbnail}" loading="lazy" alt=""></button>
+      <span class="dur">${fmtDur(v.duration)}</span>`;
+  el.innerHTML = `
+    <div class="thumb-wrap"></div>
+    <div class="video-title"><a href="${v.url}" target="_blank" rel="noopener">${v.title}</a></div>
+    <div class="video-actions">
+      <button class="watch-btn ${watched ? "on" : ""}">${watched ? "Watched" : "Mark watched"}</button>
+      <button class="fav-btn ${fav ? "on" : ""}">${fav ? "★ Favorite" : "☆ Favorite"}</button>
+      <button class="dismiss-btn ${dismissed ? "on" : ""}">${dismissed ? "Dismissed" : "Dismiss"}</button>
+    </div>`;
+  const thumbWrap = el.querySelector(".thumb-wrap");
+  thumbWrap.dataset.thumbHtml = thumbHtml;
+  thumbWrap.dataset.videoId = v.id;
+  thumbWrap.innerHTML = thumbHtml;
+  wireThumb(thumbWrap);
+  el.querySelector(".watch-btn").onclick = () => toggle("watched", v.id, !watched);
+  el.querySelector(".fav-btn").onclick = () => toggle("favorite", v.id, !fav, v);
+  el.querySelector(".dismiss-btn").onclick = () => toggle("dismissed", v.id, !dismissed);
+  return el;
+}
+
+function renderSidebar() {
+  const nav = document.getElementById("sidebar");
+  nav.innerHTML = "";
+  const addBtn = (label, view) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.className = currentView === view ? "active" : "";
+    b.onclick = () => { currentView = view; render(); closeSidebar(); };
+    nav.appendChild(b);
+  };
+  addBtn("Home", "home");
+  addBtn("Watched", "watched");
+  addBtn("Favorites", "favorites");
+  addBtn("Dismissed", "dismissed");
+
+  const videoLabelRow = document.createElement("div");
+  videoLabelRow.className = "section-label-row";
+  videoLabelRow.innerHTML = '<span class="section-label">Videos</span>';
+  const addVidBtn = document.createElement("button");
+  addVidBtn.className = "icon-btn";
+  addVidBtn.title = "Add video by link (new videos appear the next day)";
+  addVidBtn.textContent = "+";
+  addVidBtn.onclick = addVideo;
+  videoLabelRow.appendChild(addVidBtn);
+  nav.appendChild(videoLabelRow);
+
+  const videoNote = document.createElement("div");
+  videoNote.className = "info-note";
+  videoNote.textContent = "New videos appear the next day, not instantly.";
+  nav.appendChild(videoNote);
+
+  for (const ch of pinnedChannels()) {
+    const row = document.createElement("div");
+    row.className = "section-label-row";
+    const b = document.createElement("button");
+    b.textContent = ch.name;
+    b.style.width = "auto";
+    b.className = currentView === "pinned:" + ch.id ? "active" : "";
+    b.onclick = () => { currentView = "pinned:" + ch.id; render(); closeSidebar(); };
+    row.appendChild(b);
+    const subWrap = document.createElement("div");
+    subWrap.className = "video-actions";
+    const subBtn = document.createElement("button");
+    subBtn.textContent = "Subscribe";
+    subBtn.title = "Subscribe to channel";
+    subBtn.onclick = () => subscribeChannel(ch);
+    subWrap.appendChild(subBtn);
+    row.appendChild(subWrap);
+    nav.appendChild(row);
+  }
+
+  const labelRow = document.createElement("div");
+  labelRow.className = "section-label-row";
+  labelRow.innerHTML = '<span class="section-label">Channels</span>';
+  const addChBtn = document.createElement("button");
+  addChBtn.className = "icon-btn";
+  addChBtn.title = "Add channel (new channels appear the next day)";
+  addChBtn.textContent = "+";
+  addChBtn.onclick = addChannel;
+  labelRow.appendChild(addChBtn);
+  nav.appendChild(labelRow);
+
+  const note = document.createElement("div");
+  note.className = "info-note";
+  note.textContent = "New channels appear the next day. Videos refresh automatically every night.";
+  nav.appendChild(note);
+
+  for (const ch of visibleChannels()) {
+    const newCount = ch.videos.filter(v => v.is_new && !isWatched(v.id) && !isDismissed(v.id)).length;
+    addBtn(`${ch.name} (${newCount} new videos since midnight)`, "channel:" + ch.id);
+  }
+}
+
+function renderHome(filterChannelId) {
+  const main = document.getElementById("main");
+  const channels = visibleChannels().filter(ch => !filterChannelId || ch.id === filterChannelId);
+  if (channels.every(ch => ch.videos.every(v => isWatched(v.id) || isDismissed(v.id)))) {
+    main.innerHTML = '<div class="empty">No unwatched videos.</div>';
+  }
+  for (const ch of channels) {
+    const unwatched = ch.videos.filter(v => !isWatched(v.id) && !isDismissed(v.id));
+    if (unwatched.length === 0) continue;
+    const section = document.createElement("section");
+    section.className = "channel";
+    section.innerHTML = `<h2><a href="${ch.url}" target="_blank" rel="noopener">${ch.name}</a></h2>`;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    unwatched.forEach(v => grid.appendChild(videoCard(v)));
+    section.appendChild(grid);
+    main.appendChild(section);
+  }
+}
+
+function safeHref(url) {
+  try {
+    return ["http:", "https:"].includes(new URL(url).protocol) ? url : "#";
+  } catch {
+    return "#";
+  }
+}
+
+function renderPinned(channelId) {
+  const main = document.getElementById("main");
+  const ch = pinnedChannels().find(c => c.id === channelId);
+  if (!ch) { main.innerHTML = '<div class="empty">Video not found.</div>'; return; }
+  const section = document.createElement("section");
+  section.className = "channel";
+  const h2 = document.createElement("h2");
+  const a = document.createElement("a");
+  a.href = safeHref(ch.url);
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.textContent = ch.name;
+  h2.appendChild(a);
+  section.appendChild(h2);
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  ch.videos.forEach(v => grid.appendChild(videoCard(v)));
+  section.appendChild(grid);
+  main.appendChild(section);
+}
+
+function renderFlatList(videoIds, emptyMsg) {
+  const main = document.getElementById("main");
+  const byId = { ...state.video_cache };
+  for (const ch of data.channels) for (const v of ch.videos) byId[v.id] = v;
+  for (const ch of (data.pinned_channels || [])) for (const v of ch.videos) byId[v.id] = v;
+  const videos = videoIds.map(id => byId[id]).filter(Boolean);
+  if (videos.length === 0) {
+    main.innerHTML = `<div class="empty">${emptyMsg}</div>`;
+    return;
+  }
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  videos.forEach(v => grid.appendChild(videoCard(v)));
+  main.appendChild(grid);
+}
+
+function renderSearch() {
+  const main = document.getElementById("main");
+  if (searchState.status === "loading") {
+    main.innerHTML = '<div class="empty">Searching…</div>';
+    return;
+  }
+  if (searchState.status === "error") {
+    main.innerHTML = '<div class="empty" style="color:#f66;">Search failed. Try again.</div>';
+    return;
+  }
+  if (searchState.videos.length === 0) {
+    main.innerHTML = '<div class="empty">No results.</div>';
+    return;
+  }
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  searchState.videos.forEach(v => grid.appendChild(videoCard(v)));
+  main.appendChild(grid);
+}
+
+function renderSettings() {
+  const main = document.getElementById("main");
+  const table = document.createElement("table");
+  table.className = "settings-table";
+  const rows = data.channels.map(ch =>
+    `<tr><td>${ch.name}</td><td class="check"><button class="del-channel" data-source="${ch.source_url}">Delete</button></td></tr>`
+  ).join("");
+  table.innerHTML = "<tr><th>Your channels</th><th></th></tr>" + rows;
+  main.innerHTML = "";
+  main.appendChild(table);
+  table.querySelectorAll(".del-channel").forEach(btn => {
+    btn.onclick = () => removeChannel(btn.dataset.source);
+  });
+  const note = document.createElement("div");
+  note.className = "settings-note";
+  note.textContent = "Newly added channels show up starting the next day's refresh. Every channel's videos are pulled in automatically each night.";
+  main.appendChild(note);
+
+  const videoTable = document.createElement("table");
+  videoTable.className = "settings-table";
+  videoTable.style.marginTop = "24px";
+  const headRow = document.createElement("tr");
+  headRow.innerHTML = "<th>Your manually-added videos</th><th></th>";
+  videoTable.appendChild(headRow);
+  for (const url of (state.pinned_video_urls || [])) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.textContent = url;
+    const tdBtn = document.createElement("td");
+    tdBtn.className = "check";
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "Delete";
+    delBtn.onclick = () => removeVideo(url);
+    tdBtn.appendChild(delBtn);
+    tr.appendChild(td);
+    tr.appendChild(tdBtn);
+    videoTable.appendChild(tr);
+  }
+  main.appendChild(videoTable);
+
+  const pwForm = document.createElement("form");
+  pwForm.style.cssText = "display:flex;flex-direction:column;gap:8px;max-width:240px;margin-top:24px;";
+  pwForm.innerHTML = `
+    <input type="password" id="newPassword" placeholder="New password" autocomplete="new-password">
+    <input type="password" id="newPassword2" placeholder="Repeat new password" autocomplete="new-password">
+    <button type="submit">Change password</button>
+    <div class="gate-error" id="pwChangeMsg"></div>`;
+  pwForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const p1 = document.getElementById("newPassword").value;
+    const p2 = document.getElementById("newPassword2").value;
+    const msg = document.getElementById("pwChangeMsg");
+    if (!p1 || p1 !== p2) { msg.textContent = "Passwords don't match."; return; }
+    const ok = await changePassword(p1);
+    msg.textContent = ok ? "Password changed." : "Failed to change password.";
+    pwForm.reset();
+  };
+  main.appendChild(pwForm);
+
+  const delAccount = document.createElement("button");
+  delAccount.style.marginTop = "16px";
+  delAccount.textContent = "Delete my account";
+  delAccount.onclick = deleteAccount;
+  main.appendChild(delAccount);
+
+  const logoutBtn2 = document.createElement("button");
+  logoutBtn2.style.cssText = "margin-top:8px;margin-left:8px;";
+  logoutBtn2.textContent = "Log out";
+  logoutBtn2.onclick = logout;
+  main.appendChild(logoutBtn2);
+}
+
+function render() {
+  document.getElementById("whoami").textContent = state.username;
+
+  renderSidebar();
+  const main = document.getElementById("main");
+  main.innerHTML = "";
+
+  if (currentView === "home") renderHome(null);
+  else if (currentView === "watched") renderFlatList(state.watched, "No watched videos yet.");
+  else if (currentView === "favorites") renderFlatList(state.favorites, "No favorites yet.");
+  else if (currentView === "dismissed") renderFlatList(state.dismissed, "No dismissed videos.");
+  else if (currentView === "settings") renderSettings();
+  else if (currentView === "search") renderSearch();
+  else if (currentView.startsWith("channel:")) renderHome(currentView.slice("channel:".length));
+  else if (currentView.startsWith("pinned:")) renderPinned(currentView.slice("pinned:".length));
+
+  document.getElementById("footer").textContent = data.generated
+    ? `generated ${data.generated} · new videos load automatically every night`
+    : "No channels yet — add one from the sidebar.";
+}
+
+document.getElementById("settingsBtn").onclick = () => { currentView = "settings"; render(); closeSidebar(); };
+document.getElementById("menuBtn").onclick = () => { document.getElementById("sidebar").classList.toggle("open"); };
+function closeSidebar() { document.getElementById("sidebar").classList.remove("open"); }
+document.getElementById("searchForm").onsubmit = (e) => {
+  e.preventDefault();
+  const q = document.getElementById("searchInput").value.trim();
+  if (q) runSearch(q);
+};
+document.getElementById("logoutBtn").onclick = logout;
+
+function setTheme(t) {
+  if (t === "light") document.documentElement.setAttribute("data-theme", "light");
+  else document.documentElement.removeAttribute("data-theme");
+  localStorage.setItem("mytube.theme", t);
+  document.getElementById("themeBtn").innerHTML = t === "light" ? "&#9789;" : "&#9728;";
+}
+document.getElementById("themeBtn").onclick = () => {
+  setTheme(document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light");
+};
+setTheme(localStorage.getItem("mytube.theme") || "dark");
+
+const REGISTRATION_PAROLE = "setec-astronomy";
+
+async function login(username, password) {
+  const res = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  return res.ok ? res.json() : null;
+}
+
+function showApp(userState, password) {
+  state = userState;
+  localStorage.setItem("mytube.user", userState.username);
+  localStorage.setItem("mytube.pass", password);
+  document.getElementById("gate").style.display = "none";
+  loadAll();
+}
+
+function showGateStep(step) {
+  document.getElementById("gateForm").style.display = step === "login" ? "flex" : "none";
+  document.getElementById("paroleForm").style.display = step === "parole" ? "flex" : "none";
+  document.getElementById("registerForm").style.display = step === "register" ? "flex" : "none";
+}
+
+document.getElementById("gateForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("gateUsername").value.trim();
+  const password = document.getElementById("gatePassword").value;
+  const userState = await login(username, password);
+  if (!userState) {
+    document.getElementById("gateError").textContent = "Wrong username or password.";
+    document.getElementById("gatePassword").value = "";
+    return;
+  }
+  showApp(userState, password);
+};
+
+document.getElementById("toParoleStep").onclick = (e) => { e.preventDefault(); showGateStep("parole"); };
+document.getElementById("paroleToggle").onclick = () => {
+  const input = document.getElementById("paroleInput");
+  input.type = input.type === "password" ? "text" : "password";
+};
+document.getElementById("backToLoginFromParole").onclick = (e) => { e.preventDefault(); showGateStep("login"); };
+document.getElementById("backToLoginFromRegister").onclick = (e) => { e.preventDefault(); resetRegisterForm(); showGateStep("login"); };
+
+document.getElementById("paroleForm").onsubmit = (e) => {
+  e.preventDefault();
+  const input = document.getElementById("paroleInput");
+  if (input.value === REGISTRATION_PAROLE) {
+    document.getElementById("paroleError").textContent = "";
+    input.value = "";
+    resetRegisterForm();
+    showGateStep("register");
+  } else {
+    document.getElementById("paroleError").textContent = "Wrong parole.";
+    input.value = "";
+  }
+};
+
+let usernameAvailable = null; // null = unknown/unchecked, true/false once checked
+
+function resetRegisterForm() {
+  document.getElementById("registerForm").reset();
+  usernameAvailable = null;
+  document.getElementById("registerError").textContent = "";
+  updateCreateAccountBtn();
+}
+
+function updateCreateAccountBtn() {
+  const p1 = document.getElementById("registerPassword").value;
+  const p2 = document.getElementById("registerPassword2").value;
+  const ok = usernameAvailable === true && p1 && p1 === p2;
+  document.getElementById("registerForm").querySelector('button[type="submit"]').disabled = !ok;
+}
+
+async function checkUsernameAvailable() {
+  const name = document.getElementById("registerUsername").value.trim().toLowerCase();
+  const errorEl = document.getElementById("registerError");
+  if (!name) { usernameAvailable = null; updateCreateAccountBtn(); return; }
+  const res = await fetch("/api/check-username", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: name }),
+  });
+  const result = res.ok ? await res.json() : { taken: false };
+  usernameAvailable = !result.taken;
+  errorEl.textContent = result.taken ? "Username already taken." : "";
+  updateCreateAccountBtn();
+}
+
+document.getElementById("registerUsername").addEventListener("blur", checkUsernameAvailable);
+document.getElementById("registerUsername").addEventListener("input", () => {
+  usernameAvailable = null;
+  document.getElementById("registerError").textContent = "";
+  updateCreateAccountBtn();
+});
+document.getElementById("registerPassword").addEventListener("input", updateCreateAccountBtn);
+document.getElementById("registerPassword2").addEventListener("input", updateCreateAccountBtn);
+
+document.getElementById("registerForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("registerUsername").value.trim().toLowerCase();
+  const password = document.getElementById("registerPassword").value;
+  const password2 = document.getElementById("registerPassword2").value;
+  const errorEl = document.getElementById("registerError");
+  if (!username || !password) {
+    errorEl.textContent = "Username and password required.";
+    return;
+  }
+  if (password !== password2) {
+    errorEl.textContent = "Passwords don't match.";
+    return;
+  }
+  const res = await fetch("/api/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parole: REGISTRATION_PAROLE, username, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    errorEl.textContent = err.error === "username taken" ? "Username already taken." : "Registration failed.";
+    return;
+  }
+  showApp(await res.json(), password);
+};
+
+(async () => {
+  const username = localStorage.getItem("mytube.user");
+  const password = localStorage.getItem("mytube.pass");
+  if (!username || !password) return;
+  const userState = await login(username, password);
+  if (userState) showApp(userState, password);
+  else { localStorage.removeItem("mytube.user"); localStorage.removeItem("mytube.pass"); }
+})();
+</script>
+</body>
+</html>
