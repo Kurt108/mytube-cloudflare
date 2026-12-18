@@ -61,6 +61,22 @@
   .video-actions button.on { background: var(--accent); color: var(--accent-fg); }
   .video-actions button:disabled { cursor: default; opacity: .8; }
 
+  .loading-overlay {
+    position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .55); cursor: wait;
+  }
+  .loading-overlay[hidden] { display: none; }
+  .loading-dialog {
+    display: flex; align-items: center; gap: 12px; padding: 18px 24px; border: 1px solid var(--border);
+    border-radius: 10px; background: var(--bg); color: var(--fg); font-size: 15px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, .35);
+  }
+  .loading-spinner {
+    width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--accent);
+    border-radius: 50%; animation: loading-spin .8s linear infinite;
+  }
+  @keyframes loading-spin { to { transform: rotate(360deg); } }
+
   .settings-table { border-collapse: collapse; width: 100%; max-width: 600px; }
   .settings-table th, .settings-table td { border-bottom: 1px solid var(--border); padding: 8px 12px; text-align: left; font-size: 14px; }
   .settings-table td.check { text-align: center; }
@@ -99,6 +115,13 @@
 </style>
 </head>
 <body>
+
+<div id="loadingOverlay" class="loading-overlay" hidden role="status" aria-live="polite">
+  <div class="loading-dialog">
+    <span class="loading-spinner" aria-hidden="true"></span>
+    <span>Thinking...</span>
+  </div>
+</div>
 
 <div id="gate">
   <form id="gateForm">
@@ -158,15 +181,47 @@
 let state = null;  // user slice from /api/login or a mutating endpoint: { username, channel_urls, channels, pinned_channels, watched, favorites, dismissed, generated }
 let currentView = "home"; // home | watched | favorites | dismissed | settings | channel:<id>
 
-function apiFetch(path, opts = {}) {
-  return fetch(path, {
-    ...opts,
-    headers: {
-      ...(opts.headers || {}),
-      "X-Mytube-User": localStorage.getItem("mytube.user") || "",
-      "X-Mytube-Pass": localStorage.getItem("mytube.pass") || "",
-    },
-  });
+let pendingApiRequests = 0;
+let loadingTimer = null;
+
+function showLoadingOverlay() {
+  const overlay = document.getElementById("loadingOverlay");
+  overlay.hidden = false;
+  document.body.setAttribute("aria-busy", "true");
+}
+
+function hideLoadingOverlay() {
+  document.getElementById("loadingOverlay").hidden = true;
+  document.body.removeAttribute("aria-busy");
+}
+
+async function apiFetch(path, opts = {}) {
+  pendingApiRequests += 1;
+  if (pendingApiRequests === 1) {
+    loadingTimer = setTimeout(() => {
+      loadingTimer = null;
+      if (pendingApiRequests > 0) showLoadingOverlay();
+    }, 180);
+  }
+  try {
+    return await fetch(path, {
+      ...opts,
+      headers: {
+        ...(opts.headers || {}),
+        "X-Mytube-User": localStorage.getItem("mytube.user") || "",
+        "X-Mytube-Pass": localStorage.getItem("mytube.pass") || "",
+      },
+    });
+  } finally {
+    pendingApiRequests -= 1;
+    if (pendingApiRequests === 0) {
+      if (loadingTimer !== null) {
+        clearTimeout(loadingTimer);
+        loadingTimer = null;
+      }
+      hideLoadingOverlay();
+    }
+  }
 }
 
 function visibleChannels() {
