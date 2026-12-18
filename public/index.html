@@ -59,6 +59,7 @@
   .video-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
   .video-actions button { background: var(--chip); border: none; color: var(--chip-fg); font-size: 12px; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
   .video-actions button.on { background: var(--accent); color: var(--accent-fg); }
+  .video-actions button:disabled { cursor: default; opacity: .8; }
 
   .settings-table { border-collapse: collapse; width: 100%; max-width: 600px; }
   .settings-table th, .settings-table td { border-bottom: 1px solid var(--border); padding: 8px 12px; text-align: left; font-size: 14px; }
@@ -176,6 +177,20 @@ function pinnedChannels() {
   return (state.pinned_channels || []).slice().sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function addedVideos() {
+  const videosByUrl = new Map();
+  for (const ch of state.pinned_channels || []) {
+    (ch.source_urls || []).forEach((url, index) => {
+      if (ch.videos[index]) videosByUrl.set(url, ch.videos[index]);
+    });
+  }
+  return (state.pinned_video_urls || []).slice().reverse().map(url => videosByUrl.get(url)).filter(Boolean);
+}
+
+function isChannelSubscribed(channelId) {
+  return state.channels.some(ch => ch.id === channelId);
+}
+
 function isWatched(videoId) { return state.watched.includes(videoId); }
 function isFavorite(videoId) { return state.favorites.includes(videoId); }
 function isDismissed(videoId) { return state.dismissed.includes(videoId); }
@@ -244,6 +259,11 @@ async function addChannel() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "add", url: url.trim() }),
   });
+  if (!res.ok) {
+    const body = await res.json();
+    alert(body.error || "Couldn't add channel.");
+    return;
+  }
   state = await res.json();
   if (state.notice) alert(state.notice);
   render();
@@ -268,8 +288,14 @@ async function addVideo() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "add", url: url.trim() }),
   });
+  if (!res.ok) {
+    const body = await res.json();
+    alert(body.error || "Couldn't add video.");
+    return;
+  }
   state = await res.json();
   if (state.notice) alert(state.notice);
+  currentView = "home";
   render();
 }
 
@@ -292,6 +318,26 @@ async function subscribeChannel(ch) {
   });
   state = await res.json();
   if (currentView === "pinned:" + ch.id) currentView = "home";
+  render();
+}
+
+async function subscribeToVideoChannel(video) {
+  const channel = [...state.channels, ...(state.pinned_channels || [])].find(ch => ch.id === video.channel_id);
+  const res = await apiFetch("/api/channels", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "add",
+      url: channel?.url || `https://www.youtube.com/channel/${video.channel_id}`,
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.json();
+    alert(body.error || "Couldn't subscribe to channel.");
+    return;
+  }
+  state = await res.json();
+  if (state.notice) alert(state.notice);
   render();
 }
 
@@ -339,6 +385,7 @@ function videoCard(v) {
   const watched = isWatched(v.id);
   const fav = isFavorite(v.id);
   const dismissed = isDismissed(v.id);
+  const subscribed = isChannelSubscribed(v.channel_id);
   const el = document.createElement("div");
   el.className = "video";
   const thumbHtml = `<button class="play-trigger" title="Play"><img src="${v.thumbnail}" loading="lazy" alt=""></button>
@@ -350,6 +397,7 @@ function videoCard(v) {
       <button class="watch-btn ${watched ? "on" : ""}">${watched ? "Watched" : "Mark watched"}</button>
       <button class="fav-btn ${fav ? "on" : ""}">${fav ? "★ Favorite" : "☆ Favorite"}</button>
       <button class="dismiss-btn ${dismissed ? "on" : ""}">${dismissed ? "Dismissed" : "Dismiss"}</button>
+      <button class="channel-subscribe-btn" ${subscribed ? "disabled" : ""}>${subscribed ? "Channel subscribed" : "Subscribe to this channel"}</button>
     </div>`;
   const thumbWrap = el.querySelector(".thumb-wrap");
   thumbWrap.dataset.thumbHtml = thumbHtml;
@@ -359,6 +407,9 @@ function videoCard(v) {
   el.querySelector(".watch-btn").onclick = () => toggle("watched", v.id, !watched);
   el.querySelector(".fav-btn").onclick = () => toggle("favorite", v.id, !fav, v);
   el.querySelector(".dismiss-btn").onclick = () => toggle("dismissed", v.id, !dismissed);
+  if (!subscribed) {
+    el.querySelector(".channel-subscribe-btn").onclick = () => subscribeToVideoChannel(v);
+  }
   return el;
 }
 
@@ -382,7 +433,7 @@ function renderSidebar() {
   videoLabelRow.innerHTML = '<span class="section-label">Videos</span>';
   const addVidBtn = document.createElement("button");
   addVidBtn.className = "icon-btn";
-  addVidBtn.title = "Add video by link (new videos appear the next day)";
+  addVidBtn.title = "Add a video to the top of Home";
   addVidBtn.textContent = "+";
   addVidBtn.onclick = addVideo;
   videoLabelRow.appendChild(addVidBtn);
@@ -390,10 +441,10 @@ function renderSidebar() {
 
   const videoNote = document.createElement("div");
   videoNote.className = "info-note";
-  videoNote.textContent = "New videos appear the next day, not instantly.";
+  videoNote.textContent = "Added videos appear at the top of Home immediately.";
   nav.appendChild(videoNote);
 
-  for (const ch of pinnedChannels()) {
+  for (const ch of pinnedChannels().filter(ch => !isChannelSubscribed(ch.id))) {
     const row = document.createElement("div");
     row.className = "section-label-row";
     const b = document.createElement("button");
@@ -418,7 +469,7 @@ function renderSidebar() {
   labelRow.innerHTML = '<span class="section-label">Channels</span>';
   const addChBtn = document.createElement("button");
   addChBtn.className = "icon-btn";
-  addChBtn.title = "Add channel (new channels appear the next day)";
+  addChBtn.title = "Add channel (videos load immediately)";
   addChBtn.textContent = "+";
   addChBtn.onclick = addChannel;
   labelRow.appendChild(addChBtn);
@@ -426,7 +477,7 @@ function renderSidebar() {
 
   const note = document.createElement("div");
   note.className = "info-note";
-  note.textContent = "New channels appear the next day. Videos refresh automatically every night.";
+  note.textContent = "Channel videos load immediately when you add a channel, then refresh nightly.";
   nav.appendChild(note);
 
   for (const ch of visibleChannels()) {
@@ -438,11 +489,25 @@ function renderSidebar() {
 function renderHome(filterChannelId) {
   const main = document.getElementById("main");
   const channels = visibleChannels().filter(ch => !filterChannelId || ch.id === filterChannelId);
-  if (channels.every(ch => ch.videos.every(v => isWatched(v.id) || isDismissed(v.id)))) {
+  const recentAddedVideos = filterChannelId ? [] : addedVideos();
+  const addedVideoIds = new Set(recentAddedVideos.map(video => video.id));
+  if (recentAddedVideos.length > 0) {
+    const section = document.createElement("section");
+    section.className = "channel";
+    section.innerHTML = "<h2>Added videos</h2>";
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    recentAddedVideos.forEach(video => grid.appendChild(videoCard(video)));
+    section.appendChild(grid);
+    main.appendChild(section);
+  }
+  if (recentAddedVideos.length === 0 && channels.every(ch => ch.videos.every(v => isWatched(v.id) || isDismissed(v.id)))) {
     main.innerHTML = '<div class="empty">No unwatched videos.</div>';
   }
   for (const ch of channels) {
-    const unwatched = ch.videos.filter(v => !isWatched(v.id) && !isDismissed(v.id));
+    const unwatched = ch.videos.filter(v =>
+      !isWatched(v.id) && !isDismissed(v.id) && (filterChannelId || !addedVideoIds.has(v.id))
+    );
     if (unwatched.length === 0) continue;
     const section = document.createElement("section");
     section.className = "channel";
@@ -535,7 +600,7 @@ function renderSettings() {
   });
   const note = document.createElement("div");
   note.className = "settings-note";
-  note.textContent = "Newly added channels show up starting the next day's refresh. Every channel's videos are pulled in automatically each night.";
+  note.textContent = "New channels load videos immediately when added. Subscribed channels refresh nightly.";
   main.appendChild(note);
 
   const videoTable = document.createElement("table");
@@ -609,7 +674,7 @@ function render() {
   else if (currentView.startsWith("pinned:")) renderPinned(currentView.slice("pinned:".length));
 
   document.getElementById("footer").textContent = state.generated
-    ? `generated ${state.generated} · new videos load automatically every night`
+    ? `generated ${state.generated} · subscribed channels refresh nightly`
     : "No channels yet — add one from the sidebar.";
 }
 
